@@ -526,7 +526,7 @@ async function buyWithBalance(session, pkg, locationName) {
     pickString(result, 'msg') ||
     pickString(result, 'message') ||
     upstreamMessage(result, 'Pembelian tidak berhasil.');
-  return { success: status === '1' || status === '00', message };
+  return { success: status === '1' || status === '00', message, status };
 }
 
 /* ---------------- QRIS (Paggr) ---------------- */

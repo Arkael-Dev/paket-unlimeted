@@ -1,0 +1,86 @@
+'use strict';
+
+/**
+ * Util murni bot paket-unlimeted, disamakan dengan web Arkael Paket
+ * (paketan-arkael/server.js): label SKU khusus admin, pesan error QRIS
+ * yang ramah, dan input kode SKU manual yang tahan banting.
+ * Tanpa efek samping supaya mudah dites; bot.js yang memakai hasilnya.
+ */
+
+/** SKU yang hanya boleh dilihat & dibeli admin. Sama seperti di web. */
+const ADMIN_ONLY_SKUS = ['UNL40K28D5G_CLM'];
+
+function isAdminOnlyCode(code) {
+  const wanted = String(code || '').trim().toUpperCase();
+  return ADMIN_ONLY_SKUS.some((sku) => sku.toUpperCase() === wanted);
+}
+
+/**
+ * Normalisasi input kode SKU manual.
+ * Menerima kode polos ("UNL40K28D5G_CLM") maupun link yang ditempel
+ * apa adanya, mis. "sf.2ez.top/checkout?code=UNL40K28D5G_CLM" atau URL
+ * penuh dengan parameter lain: yang diambil nilai parameter code-nya.
+ * Mengembalikan '' bila tidak ada kode yang terbaca.
+ */
+function normalizeSkuInput(input) {
+  const text = String(input || '').trim();
+  if (!text) return '';
+  const fromLink = text.match(/(?:^|[?&#])code=([^&#\s"'<>]+)/i);
+  if (fromLink) {
+    let code = fromLink[1];
+    try {
+      code = decodeURIComponent(code);
+    } catch {
+      /* nilai apa adanya bila bukan URL-encoding yang valid */
+    }
+    return code.trim();
+  }
+  // Link checkout tanpa parameter code bukan kode SKU.
+  if (/^[^\s]+\/[^\s]*$/.test(text) && text.includes('.')) return '';
+  return text.split(/\s+/)[0];
+}
+
+/**
+ * Pesan error buat QRIS yang ramah, sama seperti friendlyBuyError di web.
+ * Bot ini khusus pemilik (admin), jadi saran potong pulsa selalu ikut.
+ * Error lain diteruskan apa adanya.
+ */
+function friendlyQrisError(err) {
+  const message = (err && err.message) || 'Pembelian gagal.';
+  if (/ER\s*10|tidak tersedia/i.test(message)) {
+    return 'QRIS Smartfren menolak paket ini (ER 10), kemungkinan paket ini tidak bisa dibayar QRIS. Coba bayar potong pulsa.';
+  }
+  return message;
+}
+
+/**
+ * SKU katalog yang kodenya diawali kode yang diketik (tidak peka huruf
+ * besar/kecil), di luar kecocokan persis. Dipakai untuk melengkapi kode
+ * parsial, mis. "UNL40K28" -> "UNL40K28D5G_CLM".
+ */
+function prefixCandidates(code, skus) {
+  const wanted = String(code || '').trim().toUpperCase();
+  if (!wanted || !Array.isArray(skus)) return [];
+  return skus.filter((sku) => {
+    const candidate = String((sku && sku.code) || '').toUpperCase();
+    return candidate.startsWith(wanted) && candidate !== wanted;
+  });
+}
+
+/**
+ * Saran satu-satunya SKU untuk kode parsial, atau null bila tidak ada
+ * kandidat / kandidatnya lebih dari satu (ambigu, jangan menebak).
+ */
+function findSkuSuggestion(code, skus) {
+  const candidates = prefixCandidates(code, skus);
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+module.exports = {
+  ADMIN_ONLY_SKUS,
+  isAdminOnlyCode,
+  normalizeSkuInput,
+  friendlyQrisError,
+  prefixCandidates,
+  findSkuSuggestion,
+};

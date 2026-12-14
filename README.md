@@ -20,13 +20,19 @@ Orang lain yang chat ke bot akan diabaikan.
   otomatis menampilkan paket Unlimited termurah dulu (tinggal tap, tanpa
   ketik kode SKU), **Hot SKU**, **Semua Kategori** (kategori lalu
   subkategori, 8 paket per halaman), **Cari Paket** dengan kata kunci,
-  **Paket Rekomendasi Live** dari server, atau ketik kode SKU sendiri.
+  **Paket Rekomendasi Live** dari server, atau ketik kode SKU sendiri
+  (boleh juga menempel link checkout berparameter `code=`; kode parsial
+  yang unik di katalog dilengkapi otomatis lalu detailnya ditampilkan
+  untuk dikonfirmasi). SKU `UNL40K28D5G_CLM` berlabel **Khusus Admin**
+  di daftar dan detail paket, sama seperti web Arkael Paket.
   Harga yang dipakai saat checkout adalah harga live dari server
   Smartfren; kalau server tidak menjawab, bot memakai harga katalog dan
   memberi tahu bahwa harga server bisa berbeda.
 - Bayar potong pulsa (selalu minta konfirmasi eksplisit dulu sebelum pulsa
   dipotong) atau QRIS (gambar QR dikirim ke Telegram, bot memantau status
-  pembayaran dan memberi tahu hasilnya).
+  pembayaran dan memberi tahu hasilnya). Bila QRIS Smartfren menolak paket
+  (ER 10), bot menjelaskan kemungkinan paket tidak bisa dibayar QRIS dan
+  menyarankan potong pulsa, sama seperti web.
 - Setelah pembelian berhasil, bot cek ulang dan menampilkan pulsa serta
   masa aktif terbaru.
 
@@ -121,6 +127,7 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 ```text
 paket-unlimeted/
   bot.js                  # bot Telegram (polling, menu, alur login & beli)
+  botutil.js              # util murni: label Khusus Admin, error QRIS, input SKU
   catalog.js              # katalog 196 SKU: Hot SKU, kategori, cari, pagination
   skus.json               # data katalog SKU dari aplikasi web smatpren
   smartfren.js            # klien API Smartfren (auth, akun, katalog, bayar)

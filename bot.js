@@ -12,6 +12,13 @@ const fs = require('fs');
 const path = require('path');
 const sf = require('./smartfren');
 const catalog = require('./catalog');
+const {
+  isAdminOnlyCode,
+  normalizeSkuInput,
+  friendlyQrisError,
+  prefixCandidates,
+  findSkuSuggestion,
+} = require('./botutil');
 const { createStore } = require('./store');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
@@ -288,7 +295,7 @@ async function handleBantuan(chatId) {
       '',
       '/menu - menu utama',
       '/cek - cek pulsa, masa aktif, dan paket aktif',
-      '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU, lalu bayar potong pulsa / QRIS',
+      '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU / tempel link checkout, lalu bayar potong pulsa / QRIS',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/batal - batalkan proses yang sedang jalan',
       '',
@@ -464,7 +471,7 @@ function skuButton(sku) {
   return [
     {
       text: truncate(
-        `${sku.name} — ${sf.formatRp(sku.price)}${sku.validity ? ` — ${sku.validity}` : ''}`,
+        `${isAdminOnlyCode(sku.code) ? '[Khusus Admin] ' : ''}${sku.name} — ${sf.formatRp(sku.price)}${sku.validity ? ` — ${sku.validity}` : ''}`,
         60,
       ),
       callback_data: `t:sku:${sku.index}`,
@@ -633,7 +640,7 @@ async function handleLive(chatId) {
   const rows = cheapest.map((pkg) => [
     {
       text: truncate(
-        `${pkg.name} — ${sf.formatRp(pkg.price)}${pkg.validity ? ` — ${pkg.validity}` : ''}`,
+        `${isAdminOnlyCode(pkg.code) ? '[Khusus Admin] ' : ''}${pkg.name} — ${sf.formatRp(pkg.price)}${pkg.validity ? ` — ${pkg.validity}` : ''}`,
         60,
       ),
       callback_data: `pkg:${pkg.code}`,
@@ -676,6 +683,7 @@ async function showPackageDetail(chatId, sess, pkg, note) {
   const pulsaMode = !modesKnown || catalog.canPayPulsa(pkg);
   const enough = account.balance >= pkg.price;
   const lines = [pkg.name, `Kode: ${pkg.code}`];
+  if (isAdminOnlyCode(pkg.code)) lines.push('Khusus Admin');
   if (pkg.category) {
     lines.push(
       `Kategori: ${pkg.category}${pkg.subcategory ? ` — ${pkg.subcategory}` : ''}`,
@@ -710,7 +718,7 @@ async function showPackageDetail(chatId, sess, pkg, note) {
 }
 
 /** Pilih paket dari katalog (Hot/kategori/cari/Unlimited): harga live dari server. */
-async function handleSelectSeedSku(chatId, index) {
+async function handleSelectSeedSku(chatId, index, extraNote) {
   const seed = catalog.byIndex(index);
   if (!seed || !catalog.isBuyable(seed)) {
     await staleCallback(chatId);
@@ -738,11 +746,52 @@ async function handleSelectSeedSku(chatId, index) {
     pkg = seedFallbackPkg(seed);
     note = 'Harga dari katalog; harga server bisa berbeda.';
   }
-  await showPackageDetail(chatId, sess, pkg, note);
+  await showPackageDetail(chatId, sess, pkg, [extraNote, note].filter(Boolean).join('\n'));
 }
 
-/** Pilih paket dari rekomendasi live atau ketik kode SKU manual. */
-async function handleSelectPackage(chatId, code) {
+/** Kode SKU manual tidak ketemu: pesan jelas + arahkan ke katalog, bukan error mentah. */
+async function sendSkuNotFound(chatId, code) {
+  const candidates = prefixCandidates(code, catalog.all());
+  const lines = [`Kode paket "${code}" tidak ditemukan.`];
+  if (candidates.length > 1) {
+    lines.push(
+      `Ada ${candidates.length} paket yang kodenya diawali "${code}", jadi bot tidak berani menebak. Ketik kode lengkapnya, atau pilih paketnya dari katalog.`,
+    );
+  } else {
+    lines.push(
+      'Periksa lagi kodenya, atau pilih paketnya lewat menu Perpanjang Masa Aktif / katalog di Tembak Paket.',
+    );
+  }
+  await sendMessage(chatId, lines.join('\n'), {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: 'Perpanjang Masa Aktif', callback_data: 't:unl:0' }],
+        [
+          { text: 'Ketik Kode SKU Lagi', callback_data: 'sku_input' },
+          { text: 'Tembak Paket', callback_data: 'tembak' },
+        ],
+        [{ text: 'Menu Utama', callback_data: 'menu' }],
+      ],
+    },
+  });
+}
+
+/**
+ * Pilih paket dari rekomendasi live atau ketik kode SKU manual.
+ * Input manual boleh kode polos atau link checkout berparameter code=.
+ * Kode parsial yang unik di katalog (mis. UNL40K28) dilengkapi otomatis
+ * lalu detailnya ditampilkan untuk dikonfirmasi, tidak langsung dibeli.
+ */
+async function handleSelectPackage(chatId, rawCode) {
+  const code = normalizeSkuInput(rawCode);
+  if (!code) {
+    await sendMessage(
+      chatId,
+      'Kode SKU tidak terbaca. Ketik kode paketnya, atau tempel link checkout yang ada parameter code-nya.',
+      { reply_markup: tembakMenuKeyboard() },
+    );
+    return;
+  }
   const sess = await ensureSession(chatId);
   if (!sess) return;
   const st = stateFor(chatId);
@@ -756,9 +805,22 @@ async function handleSelectPackage(chatId, code) {
       const live = await sf.getPackageDetail(sess.sessionId, code);
       pkg = seed ? { ...live, purchaseModes: seed.purchaseModes } : live;
     } catch (err) {
-      if (!seed || !catalog.isBuyable(seed)) throw err;
-      pkg = seedFallbackPkg(seed);
-      note = 'Harga dari katalog; harga server bisa berbeda.';
+      if (seed && catalog.isBuyable(seed)) {
+        pkg = seedFallbackPkg(seed);
+        note = 'Harga dari katalog; harga server bisa berbeda.';
+      } else {
+        const suggestion = findSkuSuggestion(code, catalog.all());
+        if (suggestion) {
+          await handleSelectSeedSku(
+            chatId,
+            suggestion.index,
+            `Kode "${code}" dilengkapi otomatis menjadi ${suggestion.code}. Periksa detailnya dulu sebelum bayar.`,
+          );
+          return;
+        }
+        await sendSkuNotFound(chatId, code);
+        return;
+      }
     }
   }
   await showPackageDetail(chatId, sess, pkg, note);
@@ -891,12 +953,30 @@ async function handleBuyQris(chatId) {
     if (!sess) return;
     await sendMessage(chatId, 'Membuat QRIS...');
     const account = await sf.getAccount(sess.sessionId, sess.mdn);
-    const order = await sf.createQrisOrder(
-      sess.sessionId,
-      pkg,
-      account.mdn || sess.mdn,
-      account.locationName || '',
-    );
+    let order;
+    try {
+      order = await sf.createQrisOrder(
+        sess.sessionId,
+        pkg,
+        account.mdn || sess.mdn,
+        account.locationName || '',
+      );
+    } catch (err) {
+      const modesKnown = typeof pkg.purchaseModes === 'string' && pkg.purchaseModes !== '';
+      const pulsaMode = !modesKnown || catalog.canPayPulsa(pkg);
+      const rows = [];
+      if (pulsaMode && account.balance >= pkg.price) {
+        rows.push([{ text: 'Bayar Potong Pulsa', callback_data: 'buy_pulsa' }]);
+      }
+      rows.push([
+        { text: 'Tembak Paket', callback_data: 'tembak' },
+        { text: 'Menu Utama', callback_data: 'menu' },
+      ]);
+      await sendMessage(chatId, friendlyQrisError(err), {
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
     st.pkg = null;
     if (!order.qrImage) {
       await sendMessage(
@@ -1029,7 +1109,7 @@ async function handleCallback(cb) {
       st.step = 'await_sku';
       await sendMessage(
         chatId,
-        'Ketik kode SKU paketnya.\nKetik /batal untuk membatalkan.',
+        'Ketik kode SKU paketnya, atau tempel link checkout yang ada parameter code-nya (contoh: sf.2ez.top/checkout?code=UNL40K28D5G_CLM).\nKetik /batal untuk membatalkan.',
       );
     } else if (data.startsWith('pkg:')) {
       await handleSelectPackage(chatId, data.slice(4));
