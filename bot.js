@@ -11,7 +11,10 @@
 const fs = require('fs');
 const path = require('path');
 const sf = require('./smartfren');
+const catalog = require('./catalog');
 const { createStore } = require('./store');
+
+const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 
 /* ---------------- konfigurasi ---------------- */
 
@@ -182,7 +185,15 @@ const states = new Map();
 function stateFor(chatId) {
   let st = states.get(chatId);
   if (!st) {
-    st = { step: null, mdn: null, pkg: null, catalog: null, busy: false, qrisToken: null };
+    st = {
+      step: null,
+      mdn: null,
+      pkg: null,
+      catalog: null,
+      search: null,
+      busy: false,
+      qrisToken: null,
+    };
     states.set(chatId, st);
   }
   return st;
@@ -277,7 +288,7 @@ async function handleBantuan(chatId) {
       '',
       '/menu - menu utama',
       '/cek - cek pulsa, masa aktif, dan paket aktif',
-      '/tembak - pilih paket termurah atau ketik kode SKU, lalu bayar potong pulsa / QRIS',
+      '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU, lalu bayar potong pulsa / QRIS',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/batal - batalkan proses yang sedang jalan',
       '',
@@ -410,14 +421,213 @@ async function handlePaketAktif(chatId) {
 
 /* ---------------- tembak paket ---------------- */
 
+function tembakMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: 'Perpanjang Masa Aktif', callback_data: 't:unl:0' }],
+      [
+        { text: 'Hot SKU', callback_data: 't:hot' },
+        { text: 'Semua Kategori', callback_data: 't:cats' },
+      ],
+      [
+        { text: 'Cari Paket', callback_data: 't:search' },
+        { text: 'Ketik Kode SKU', callback_data: 'sku_input' },
+      ],
+      [{ text: 'Paket Rekomendasi Live', callback_data: 't:live' }],
+      [{ text: 'Menu Utama', callback_data: 'menu' }],
+    ],
+  };
+}
+
 async function handleTembak(chatId) {
+  await sendMessage(
+    chatId,
+    [
+      'Tembak Paket',
+      '',
+      'Perpanjang Masa Aktif: daftar paket Unlimited otomatis, tinggal tap paketnya.',
+      'Atau jelajahi katalog lengkap lewat Hot SKU, Semua Kategori, dan Cari Paket.',
+    ].join('\n'),
+    { reply_markup: tembakMenuKeyboard() },
+  );
+}
+
+async function staleCallback(chatId) {
+  await sendMessage(
+    chatId,
+    'Pilihan itu sudah tidak tersedia. Mulai lagi dari menu Tembak Paket ya.',
+    { reply_markup: tembakMenuKeyboard() },
+  );
+}
+
+function skuButton(sku) {
+  return [
+    {
+      text: truncate(
+        `${sku.name} — ${sf.formatRp(sku.price)}${sku.validity ? ` — ${sku.validity}` : ''}`,
+        60,
+      ),
+      callback_data: `t:sku:${sku.index}`,
+    },
+  ];
+}
+
+function paginationRow(page, pages, dataForPage) {
+  if (pages <= 1) return null;
+  const row = [];
+  if (page > 0) row.push({ text: 'Sebelumnya', callback_data: dataForPage(page - 1) });
+  row.push({ text: `${page + 1}/${pages}`, callback_data: 't:noop' });
+  if (page < pages - 1) row.push({ text: 'Berikutnya', callback_data: dataForPage(page + 1) });
+  return row;
+}
+
+/** Tampilkan satu halaman daftar paket katalog, satu tombol per paket. */
+async function showSkuList(chatId, { title, items, page, dataForPage, backData }) {
+  const result = catalog.paginate(items, page, PAGE_SIZE);
+  const rows = result.items.map(skuButton);
+  const nav = paginationRow(result.page, result.pages, dataForPage);
+  if (nav) rows.push(nav);
+  rows.push([
+    { text: 'Kembali', callback_data: backData },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, title, { reply_markup: { inline_keyboard: rows } });
+}
+
+async function handleUnlimited(chatId, page) {
+  const items = catalog.unlimitedSkus();
+  await showSkuList(chatId, {
+    title: `Perpanjang Masa Aktif — pilih paket Unlimited (${items.length} paket, termurah dulu):`,
+    items,
+    page,
+    dataForPage: (p) => `t:unl:${p}`,
+    backData: 'tembak',
+  });
+}
+
+async function handleHot(chatId, page) {
+  await showSkuList(chatId, {
+    title: 'Hot SKU — paket paling dicari:',
+    items: catalog.hotSkus(),
+    page,
+    dataForPage: (p) => `t:hot:${p}`,
+    backData: 'tembak',
+  });
+}
+
+async function handleCategories(chatId) {
+  const rows = catalog
+    .categories()
+    .map((cat) => [{ text: `${cat.name} (${cat.count})`, callback_data: `t:cat:${cat.index}` }]);
+  rows.push([
+    { text: 'Kembali', callback_data: 'tembak' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, 'Pilih kategori paket:', {
+    reply_markup: { inline_keyboard: rows },
+  });
+}
+
+async function handleSubcategories(chatId, catIndex) {
+  const cat = catalog.categoryByIndex(catIndex);
+  if (!cat) {
+    await staleCallback(chatId);
+    return;
+  }
+  const rows = catalog
+    .subcategories(cat.name)
+    .map((sub) => [
+      {
+        text: `${sub.name || cat.name} (${sub.count})`,
+        callback_data: `t:sub:${cat.index}:${sub.index}:0`,
+      },
+    ]);
+  rows.push([
+    { text: 'Kembali', callback_data: 't:cats' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, `Kategori ${cat.name} — pilih subkategori:`, {
+    reply_markup: { inline_keyboard: rows },
+  });
+}
+
+async function handleSubList(chatId, catIndex, subIndex, page) {
+  const cat = catalog.categoryByIndex(catIndex);
+  const sub = cat ? catalog.subcategoryByIndex(cat.name, subIndex) : null;
+  if (!cat || !sub) {
+    await staleCallback(chatId);
+    return;
+  }
+  const items = catalog.listBySubcategory(cat.name, sub.name);
+  await showSkuList(chatId, {
+    title: `${cat.name} — ${sub.name || cat.name} (${items.length} paket):`,
+    items,
+    page,
+    dataForPage: (p) => `t:sub:${cat.index}:${sub.index}:${p}`,
+    backData: `t:cat:${cat.index}`,
+  });
+}
+
+async function handleSearchPrompt(chatId) {
+  const st = stateFor(chatId);
+  st.step = 'await_search';
+  await sendMessage(
+    chatId,
+    'Ketik kata kunci paket yang dicari (contoh: unlimited, nonstop, tiktok).\nKetik /batal untuk membatalkan.',
+  );
+}
+
+async function showSearchResults(chatId, page) {
+  const st = stateFor(chatId);
+  if (!st.search || !st.search.items.length) {
+    await staleCallback(chatId);
+    return;
+  }
+  await showSkuList(chatId, {
+    title: `Hasil cari "${st.search.keyword}": ${st.search.items.length} paket`,
+    items: st.search.items,
+    page,
+    dataForPage: (p) => `t:sres:${p}`,
+    backData: 'tembak',
+  });
+}
+
+async function handleSearchInput(chatId, text) {
+  const st = stateFor(chatId);
+  const keyword = text.trim();
+  st.step = null;
+  if (!keyword) {
+    await sendMessage(chatId, 'Kata kunci kosong.', { reply_markup: tembakMenuKeyboard() });
+    return;
+  }
+  const items = catalog.search(keyword);
+  if (!items.length) {
+    st.search = null;
+    await sendMessage(chatId, `Tidak ada paket yang cocok dengan "${keyword}".`, {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Cari Lagi', callback_data: 't:search' }],
+          [
+            { text: 'Kembali', callback_data: 'tembak' },
+            { text: 'Menu Utama', callback_data: 'menu' },
+          ],
+        ],
+      },
+    });
+    return;
+  }
+  st.search = { keyword, items };
+  await showSearchResults(chatId, 0);
+}
+
+async function handleLive(chatId) {
   const sess = await ensureSession(chatId);
   if (!sess) return;
-  await sendMessage(chatId, 'Mengambil daftar paket termurah...');
-  const catalog = await sf.getCatalog(sess.sessionId);
+  await sendMessage(chatId, 'Mengambil rekomendasi paket dari server...');
+  const liveCatalog = await sf.getCatalog(sess.sessionId);
   const st = stateFor(chatId);
-  st.catalog = new Map(catalog.map((pkg) => [pkg.code, pkg]));
-  const cheapest = catalog
+  st.catalog = new Map(liveCatalog.map((pkg) => [pkg.code, pkg]));
+  const cheapest = liveCatalog
     .filter((pkg) => Buffer.byteLength(`pkg:${pkg.code}`) <= 64)
     .slice(0, 10);
   const rows = cheapest.map((pkg) => [
@@ -430,26 +640,55 @@ async function handleTembak(chatId) {
     },
   ]);
   rows.push([{ text: 'Ketik kode SKU', callback_data: 'sku_input' }]);
-  rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
-  await sendMessage(chatId, 'Pilih paket yang mau ditembak (10 termurah):', {
+  rows.push([
+    { text: 'Kembali', callback_data: 'tembak' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, 'Paket rekomendasi live dari server (10 termurah):', {
     reply_markup: { inline_keyboard: rows },
   });
 }
 
-async function handleSelectPackage(chatId, code) {
-  const sess = await ensureSession(chatId);
-  if (!sess) return;
+function seedFallbackPkg(seed) {
+  return {
+    code: seed.code,
+    name: seed.name,
+    category: seed.category,
+    subcategory: seed.subcategory,
+    price: seed.price,
+    validity: seed.validity,
+    quota: seed.quota,
+    productType: seed.packType && seed.packType !== '0' ? seed.packType : 'PACKAGE',
+    purchaseModes: seed.purchaseModes,
+  };
+}
+
+/**
+ * Detail paket + pilihan pembayaran. pkg.purchaseModes (dari katalog)
+ * menentukan tombol potong pulsa; paket live/manual tanpa info mode
+ * dianggap bisa potong pulsa seperti sebelumnya.
+ */
+async function showPackageDetail(chatId, sess, pkg, note) {
   const st = stateFor(chatId);
-  let pkg = st.catalog ? st.catalog.get(code) : null;
-  if (!pkg) pkg = await sf.getPackageDetail(sess.sessionId, code);
   const account = await sf.getAccount(sess.sessionId, sess.mdn);
   st.pkg = pkg;
+  const modesKnown = typeof pkg.purchaseModes === 'string' && pkg.purchaseModes !== '';
+  const pulsaMode = !modesKnown || catalog.canPayPulsa(pkg);
   const enough = account.balance >= pkg.price;
-  const lines = [pkg.name, `Kode: ${pkg.code}`, `Harga: ${sf.formatRp(pkg.price)}`];
+  const lines = [pkg.name, `Kode: ${pkg.code}`];
+  if (pkg.category) {
+    lines.push(
+      `Kategori: ${pkg.category}${pkg.subcategory ? ` — ${pkg.subcategory}` : ''}`,
+    );
+  }
+  lines.push(`Harga: ${sf.formatRp(pkg.price)}`);
   if (pkg.validity) lines.push(`Masa berlaku: ${pkg.validity}`);
   if (pkg.quota) lines.push(`Kuota: ${pkg.quota}`);
+  if (note) lines.push('', note);
   lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
-  if (enough) {
+  if (!pulsaMode) {
+    lines.push('Paket ini tidak bisa dibayar potong pulsa. Pakai QRIS saja.');
+  } else if (enough) {
     lines.push(`Pulsa setelah beli: ${sf.formatRp(account.balance - pkg.price)}`);
   } else {
     lines.push(
@@ -458,11 +697,71 @@ async function handleSelectPackage(chatId, code) {
   }
   lines.push('', 'Bayar pakai apa?');
   const rows = [];
-  if (enough) rows.push([{ text: 'Bayar Potong Pulsa', callback_data: 'buy_pulsa' }]);
-  else rows.push([{ text: 'Potong Pulsa (pulsa tidak cukup)', callback_data: 'pulsa_kurang' }]);
+  if (pulsaMode && enough) {
+    rows.push([{ text: 'Bayar Potong Pulsa', callback_data: 'buy_pulsa' }]);
+  } else if (!pulsaMode) {
+    rows.push([{ text: 'Potong Pulsa (tidak tersedia)', callback_data: 'pulsa_na' }]);
+  } else {
+    rows.push([{ text: 'Potong Pulsa (pulsa tidak cukup)', callback_data: 'pulsa_kurang' }]);
+  }
   rows.push([{ text: 'Bayar QRIS', callback_data: 'buy_qris' }]);
   rows.push([{ text: 'Batal', callback_data: 'batal' }]);
   await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+}
+
+/** Pilih paket dari katalog (Hot/kategori/cari/Unlimited): harga live dari server. */
+async function handleSelectSeedSku(chatId, index) {
+  const seed = catalog.byIndex(index);
+  if (!seed || !catalog.isBuyable(seed)) {
+    await staleCallback(chatId);
+    return;
+  }
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  await sendMessage(chatId, `Mengambil harga terbaru ${seed.name}...`);
+  let pkg;
+  let note = null;
+  try {
+    const live = await sf.getPackageDetail(sess.sessionId, seed.code);
+    pkg = {
+      code: seed.code,
+      name: live.name || seed.name,
+      category: seed.category,
+      subcategory: seed.subcategory,
+      price: live.price,
+      validity: live.validity || seed.validity,
+      quota: live.quota || seed.quota,
+      productType: live.productType || 'PACKAGE',
+      purchaseModes: seed.purchaseModes,
+    };
+  } catch {
+    pkg = seedFallbackPkg(seed);
+    note = 'Harga dari katalog; harga server bisa berbeda.';
+  }
+  await showPackageDetail(chatId, sess, pkg, note);
+}
+
+/** Pilih paket dari rekomendasi live atau ketik kode SKU manual. */
+async function handleSelectPackage(chatId, code) {
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  const st = stateFor(chatId);
+  const seed = catalog.byCode(code);
+  let pkg = st.catalog ? st.catalog.get(code) : null;
+  let note = null;
+  if (pkg) {
+    if (seed) pkg = { ...pkg, purchaseModes: seed.purchaseModes };
+  } else {
+    try {
+      const live = await sf.getPackageDetail(sess.sessionId, code);
+      pkg = seed ? { ...live, purchaseModes: seed.purchaseModes } : live;
+    } catch (err) {
+      if (!seed || !catalog.isBuyable(seed)) throw err;
+      pkg = seedFallbackPkg(seed);
+      note = 'Harga dari katalog; harga server bisa berbeda.';
+    }
+  }
+  await showPackageDetail(chatId, sess, pkg, note);
 }
 
 async function handleBuyPulsaConfirm(chatId) {
@@ -638,6 +937,7 @@ async function handleMessage(msg) {
     } else if (cmd === '/batal') {
       st.step = null;
       st.pkg = null;
+      st.search = null;
       await showMenu(chatId, 'Dibatalkan.');
     } else if (cmd === '/cek') {
       await handleCek(chatId);
@@ -665,6 +965,10 @@ async function handleMessage(msg) {
     await handleSelectPackage(chatId, text);
     return;
   }
+  if (st.step === 'await_search') {
+    await handleSearchInput(chatId, text);
+    return;
+  }
   await showMenu(chatId);
 }
 
@@ -674,21 +978,26 @@ async function handleCallback(cb) {
   const data = cb.data || '';
   const st = stateFor(chatId);
   try {
-    if (data === 'pulsa_kurang') {
+    if (data === 'pulsa_kurang' || data === 'pulsa_na') {
       await tg('answerCallbackQuery', {
         callback_query_id: cb.id,
-        text: 'Pulsa tidak cukup untuk potong pulsa. Pakai QRIS.',
+        text:
+          data === 'pulsa_kurang'
+            ? 'Pulsa tidak cukup untuk potong pulsa. Pakai QRIS.'
+            : 'Paket ini tidak bisa dibayar potong pulsa. Pakai QRIS.',
         show_alert: true,
       });
       return;
     }
     await tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+    let m;
     if (data === 'menu') {
       st.step = null;
       await showMenu(chatId);
     } else if (data === 'cek') {
       await handleCek(chatId);
     } else if (data === 'tembak') {
+      st.step = null;
       await handleTembak(chatId);
     } else if (data === 'paket_aktif') {
       await handlePaketAktif(chatId);
@@ -696,6 +1005,26 @@ async function handleCallback(cb) {
       await startLogin(chatId);
     } else if (data === 'bantuan') {
       await handleBantuan(chatId);
+    } else if (data === 't:noop') {
+      // indikator halaman, tidak melakukan apa-apa
+    } else if ((m = data.match(/^t:unl:(\d+)$/))) {
+      await handleUnlimited(chatId, Number(m[1]));
+    } else if (data === 't:hot' || (m = data.match(/^t:hot:(\d+)$/))) {
+      await handleHot(chatId, m ? Number(m[1]) : 0);
+    } else if (data === 't:cats') {
+      await handleCategories(chatId);
+    } else if ((m = data.match(/^t:cat:(\d+)$/))) {
+      await handleSubcategories(chatId, Number(m[1]));
+    } else if ((m = data.match(/^t:sub:(\d+):(\d+):(\d+)$/))) {
+      await handleSubList(chatId, Number(m[1]), Number(m[2]), Number(m[3]));
+    } else if (data === 't:search') {
+      await handleSearchPrompt(chatId);
+    } else if ((m = data.match(/^t:sres:(\d+)$/))) {
+      await showSearchResults(chatId, Number(m[1]));
+    } else if (data === 't:live') {
+      await handleLive(chatId);
+    } else if ((m = data.match(/^t:sku:(\d+)$/))) {
+      await handleSelectSeedSku(chatId, Number(m[1]));
     } else if (data === 'sku_input') {
       st.step = 'await_sku';
       await sendMessage(
@@ -713,7 +1042,12 @@ async function handleCallback(cb) {
     } else if (data === 'batal') {
       st.step = null;
       st.pkg = null;
+      st.search = null;
       await showMenu(chatId, 'Dibatalkan.');
+    } else {
+      await sendMessage(chatId, 'Tombol itu sudah tidak berlaku.', {
+        reply_markup: backToMenuKeyboard(),
+      });
     }
   } catch (err) {
     await sendMessage(chatId, `Gagal: ${err.message}`, {

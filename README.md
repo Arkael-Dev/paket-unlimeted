@@ -15,8 +15,15 @@ Orang lain yang chat ke bot akan diabaikan.
   terenkripsi di server dan diperpanjang otomatis; OTP lagi hanya kalau
   sesi benar-benar berakhir.
 - Cek pulsa, status, masa aktif, dan paket aktif.
-- Tembak Paket: tampilkan 10 paket termurah dari katalog server, atau ketik
-  kode SKU sendiri.
+- Tembak Paket dari katalog lengkap 196 SKU (sama seperti menu All SKU di
+  aplikasi web smatpren): tombol pintas **Perpanjang Masa Aktif** yang
+  otomatis menampilkan paket Unlimited termurah dulu (tinggal tap, tanpa
+  ketik kode SKU), **Hot SKU**, **Semua Kategori** (kategori lalu
+  subkategori, 8 paket per halaman), **Cari Paket** dengan kata kunci,
+  **Paket Rekomendasi Live** dari server, atau ketik kode SKU sendiri.
+  Harga yang dipakai saat checkout adalah harga live dari server
+  Smartfren; kalau server tidak menjawab, bot memakai harga katalog dan
+  memberi tahu bahwa harga server bisa berbeda.
 - Bayar potong pulsa (selalu minta konfirmasi eksplisit dulu sebelum pulsa
   dipotong) atau QRIS (gambar QR dikirim ke Telegram, bot memantau status
   pembayaran dan memberi tahu hasilnya).
@@ -71,7 +78,7 @@ chmod 600 /opt/paket-unlimeted/.env
 | --- | --- |
 | `/start` atau `/menu` | Menu utama |
 | `/cek` | Cek pulsa, masa aktif, dan paket aktif |
-| `/tembak` | Pilih paket termurah atau ketik kode SKU, lalu bayar |
+| `/tembak` | Pilih paket dari katalog lengkap (Perpanjang Masa Aktif, Hot SKU, kategori, cari), lalu bayar |
 | `/login` | Login atau ganti nomor Smartfren (OTP lewat SMS) |
 | `/batal` | Batalkan proses yang sedang jalan |
 | `/bantuan` | Bantuan |
@@ -84,9 +91,11 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 1. Tekan **Login / Ganti Nomor**, kirim nomor Smartfren, lalu kirim kode
    OTP yang masuk lewat SMS.
 2. Tekan **Cek Pulsa & Masa Aktif** untuk melihat pulsa dan masa aktif.
-3. Tekan **Tembak Paket**, pilih paket (atau ketik kode SKU), periksa
-   detail dan harganya, lalu pilih **Bayar Potong Pulsa** atau
-   **Bayar QRIS**.
+3. Tekan **Tembak Paket**. Untuk perpanjang masa aktif, tekan
+   **Perpanjang Masa Aktif** lalu tap paket Unlimited-nya. Atau jelajahi
+   katalog lewat **Hot SKU**, **Semua Kategori**, dan **Cari Paket**.
+   Periksa detail dan harga live-nya, lalu pilih **Bayar Potong Pulsa**
+   atau **Bayar QRIS**.
 4. Untuk potong pulsa, bot minta konfirmasi sekali lagi
    ("Ya, potong pulsa Rp ..."). Pulsa hanya dipotong setelah tombol itu
    ditekan.
@@ -112,6 +121,8 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 ```text
 paket-unlimeted/
   bot.js                  # bot Telegram (polling, menu, alur login & beli)
+  catalog.js              # katalog 196 SKU: Hot SKU, kategori, cari, pagination
+  skus.json               # data katalog SKU dari aplikasi web smatpren
   smartfren.js            # klien API Smartfren (auth, akun, katalog, bayar)
   store.js                # penyimpanan sesi terenkripsi
   paket-unlimeted.service # contoh unit systemd
