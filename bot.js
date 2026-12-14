@@ -1207,7 +1207,7 @@ async function handleCallback(cb) {
       st.step = 'await_sku';
       await sendMessage(
         chatId,
-        'Ketik kode SKU paketnya, atau tempel link checkout yang ada parameter code-nya (contoh: sf.2ez.top/checkout?code=UNL40K28D5G_CLM).\nKetik /batal untuk membatalkan.',
+        'Ketik kode SKU paketnya, atau tempel link checkout yang ada parameter code-nya (contoh: arkaelpaket.us.ci/?code=UNL40K28D5G_CLM).\nKetik /batal untuk membatalkan.',
       );
     } else if (data.startsWith('pkg:')) {
       await handleSelectPackage(chatId, data.slice(4));

@@ -18,7 +18,7 @@ function isAdminOnlyCode(code) {
 /**
  * Normalisasi input kode SKU manual.
  * Menerima kode polos ("UNL40K28D5G_CLM") maupun link yang ditempel
- * apa adanya, mis. "sf.2ez.top/checkout?code=UNL40K28D5G_CLM" atau URL
+ * apa adanya, mis. "arkaelpaket.us.ci/?code=UNL40K28D5G_CLM" atau URL
  * penuh dengan parameter lain: yang diambil nilai parameter code-nya.
  * Mengembalikan '' bila tidak ada kode yang terbaca.
  */
