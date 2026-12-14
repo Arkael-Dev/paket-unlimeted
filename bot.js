@@ -665,6 +665,10 @@ function seedFallbackPkg(seed) {
     price: seed.price,
     validity: seed.validity,
     quota: seed.quota,
+    description: '',
+    benefits: [],
+    tncUrl: null,
+    recurring: false,
     productType: seed.packType && seed.packType !== '0' ? seed.packType : 'PACKAGE',
     purchaseModes: seed.purchaseModes,
   };
@@ -691,7 +695,34 @@ async function showPackageDetail(chatId, sess, pkg, note) {
   }
   lines.push(`Harga: ${sf.formatRp(pkg.price)}`);
   if (pkg.validity) lines.push(`Masa berlaku: ${pkg.validity}`);
-  if (pkg.quota) lines.push(`Kuota: ${pkg.quota}`);
+  const quota =
+    pkg.quota ||
+    (Array.isArray(pkg.benefits) && pkg.benefits[0] ? pkg.benefits[0].value : '');
+  if (quota) lines.push(`Kuota: ${quota}`);
+  const description = typeof pkg.description === 'string' ? pkg.description.trim() : '';
+  const benefits = Array.isArray(pkg.benefits)
+    ? pkg.benefits.filter((benefit) => benefit && benefit.label && benefit.value)
+    : [];
+  if (description) {
+    lines.push(
+      '',
+      'Deskripsi:',
+      description.length > 500 ? `${description.slice(0, 497).trimEnd()}...` : description,
+    );
+  }
+  if (benefits.length) {
+    lines.push('', 'Benefit Paket:');
+    for (const benefit of benefits) lines.push(`- ${benefit.label}: ${benefit.value}`);
+  }
+  if (!description && !benefits.length) {
+    lines.push('', 'Deskripsi lengkap paket tidak tersedia dari server Smartfren saat ini.');
+  }
+  if (pkg.recurring) {
+    lines.push('', 'Paket ini berlangganan otomatis. Periksa syaratnya sebelum membeli.');
+  }
+  if (pkg.tncUrl && /^https?:\/\//i.test(pkg.tncUrl)) {
+    lines.push('', `Syarat & Ketentuan: ${pkg.tncUrl}`);
+  }
   if (note) lines.push('', note);
   lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
   if (!pulsaMode) {
@@ -739,6 +770,10 @@ async function handleSelectSeedSku(chatId, index, extraNote) {
       price: live.price,
       validity: live.validity || seed.validity,
       quota: live.quota || seed.quota,
+      description: live.description || '',
+      benefits: Array.isArray(live.benefits) ? live.benefits : [],
+      tncUrl: live.tncUrl || null,
+      recurring: Boolean(live.recurring),
       productType: live.productType || 'PACKAGE',
       purchaseModes: seed.purchaseModes,
     };

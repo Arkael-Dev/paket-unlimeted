@@ -386,6 +386,82 @@ async function getActivePlan(session) {
 
 /* ---------------- katalog ---------------- */
 
+function decodeBasicEntities(value) {
+  const named = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+  };
+  return String(value).replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, entity) => {
+    const key = entity.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(named, key)) return named[key];
+    if (key.startsWith('#x')) {
+      const code = Number.parseInt(key.slice(2), 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : whole;
+    }
+    if (key.startsWith('#')) {
+      const code = Number.parseInt(key.slice(1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : whole;
+    }
+    return whole;
+  });
+}
+
+function stripHtml(value) {
+  if (value === undefined || value === null) return '';
+  return decodeBasicEntities(
+    String(value)
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' '),
+  )
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:!?%])/g, '$1')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .trim();
+}
+
+function packageBenefits(raw) {
+  const benefits = [];
+  const seen = new Set();
+  for (const item of pickArray(raw, 'benefits')) {
+    const rec = asRecord(item);
+    const label = stripHtml(rec.benefitName);
+    const value = stripHtml(rec.benefitValue);
+    if (!label || !value) continue;
+    const key = `${label.toLowerCase()}\u0000${value.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    benefits.push({ label, value });
+    if (benefits.length >= 6) break;
+  }
+  return benefits;
+}
+
+function packageTncUrl(raw) {
+  const candidates = [pickString(raw, 'tncPackage'), pickString(pickArray(raw, 'tnc')[0], 'url')];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const url = new URL(candidate.trim());
+      if (url.protocol === 'http:' || url.protocol === 'https:') return url.toString();
+    } catch {
+      // Abaikan URL ketentuan yang tidak valid.
+    }
+  }
+  return null;
+}
+
 function benefitValue(raw, keywords) {
   const lists = [raw.benefits, raw.benefitList, raw.packageBenefits, raw.benefit];
   for (const list of lists) {
@@ -426,6 +502,7 @@ function normalizePackage(rawInput, category, subcategory) {
     benefitValue(raw, ['internet', 'kuota', 'quota', 'data']) ||
     pickString(raw, 'quota') ||
     '';
+  const description = (stripHtml(raw.desc) || stripHtml(raw.descHtml)).slice(0, 600);
   return {
     code,
     name,
@@ -434,6 +511,10 @@ function normalizePackage(rawInput, category, subcategory) {
     price,
     validity,
     quota,
+    description,
+    benefits: packageBenefits(raw),
+    tncUrl: packageTncUrl(raw),
+    recurring: raw.isRecurringPaggr === true || raw.isRecurringPaggr === 'true',
     productType: pickString(raw, 'productType') || 'PACKAGE',
   };
 }
