@@ -8,7 +8,7 @@
  */
 
 /** SKU yang hanya boleh dilihat & dibeli admin. Sama seperti di web. */
-const ADMIN_ONLY_SKUS = ['UNL40K28D5G_CLM'];
+const ADMIN_ONLY_SKUS = ['UNL40K28D5G_CLM', 'UNL50K28D5G_CLM'];
 
 function isAdminOnlyCode(code) {
   const wanted = String(code || '').trim().toUpperCase();

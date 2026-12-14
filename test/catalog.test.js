@@ -6,7 +6,7 @@ const catalog = require('../catalog');
 
 test('all hanya berisi SKU yang bisa dibeli, urut harga naik', () => {
   const items = catalog.all();
-  assert.equal(items.length, 192);
+  assert.equal(items.length, 193);
   for (const sku of items) assert.ok(catalog.isBuyable(sku), sku.code);
   for (let i = 1; i < items.length; i += 1) {
     assert.ok(items[i - 1].price <= items[i].price, 'harga harus naik');
@@ -55,11 +55,11 @@ test('categories berisi hitungan buyable saja, tanpa EVO', () => {
     Internet: 108,
     'Add On': 55,
     International: 28,
-    'Package Detail': 1,
+    'Package Detail': 2,
   });
   assert.equal(
     cats.reduce((sum, cat) => sum + cat.count, 0),
-    192,
+    193,
   );
   for (const cat of cats) {
     assert.equal(catalog.categoryByIndex(cat.index).name, cat.name);
@@ -103,7 +103,7 @@ test('listBySubcategory urut harga naik dan hanya buyable', () => {
     assert.ok(items[i - 1].price <= items[i].price, 'harga harus naik');
   }
   // Subkategori kosong (Package Detail) tetap bisa didaftar.
-  assert.equal(catalog.listBySubcategory('Package Detail', '').length, 1);
+  assert.equal(catalog.listBySubcategory('Package Detail', '').length, 2);
 });
 
 test('search tidak peka huruf besar/kecil dan mencari di semua field', () => {
@@ -162,7 +162,7 @@ test('byCode dan byIndex menemukan SKU yang sama', () => {
   assert.equal(catalog.byCode('KODE-TIDAK-ADA'), null);
   assert.equal(catalog.byCode(''), null);
   assert.equal(catalog.byIndex(-1), null);
-  assert.equal(catalog.byIndex(196), null);
+  assert.equal(catalog.byIndex(197), null);
   assert.equal(catalog.byIndex('abc'), null);
 });
 

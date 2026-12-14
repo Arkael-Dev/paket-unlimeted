@@ -13,7 +13,7 @@ const {
 } = require('../botutil');
 
 test('ADMIN_ONLY_SKUS sama seperti web dan isAdminOnlyCode tidak peka huruf', () => {
-  assert.deepEqual(ADMIN_ONLY_SKUS, ['UNL40K28D5G_CLM']);
+  assert.deepEqual(ADMIN_ONLY_SKUS, ['UNL40K28D5G_CLM', 'UNL50K28D5G_CLM']);
   assert.equal(isAdminOnlyCode('UNL40K28D5G_CLM'), true);
   assert.equal(isAdminOnlyCode(' unl40k28d5g_clm '), true);
   assert.equal(isAdminOnlyCode('UNL40K28'), false);
