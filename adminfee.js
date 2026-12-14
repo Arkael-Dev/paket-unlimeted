@@ -19,6 +19,8 @@ const { extractOrderId } = require('./orders');
 const INSTRUCTIONS = [
   'Bot ini untuk mengirim bukti pembayaran biaya admin paket khusus admin Arkael Paket.',
   '',
+  'Admin tidak memotong pulsa kalian. Biaya admin Rp5.000 dibayar ke QRIS admin sebagai biaya jasa membuka akses paket. Harga paket dipotong dari pulsa nomor kamu sendiri saat kamu mengaktifkan paket, bukan oleh admin. Pastikan pulsa kamu cukup sebelum aktivasi.',
+  '',
   'Caranya:',
   '1. Buka web Arkael Paket (arkaelpaket.us.ci), login nomor Smartfren, lalu buka detail paket khusus admin.',
   '2. Bayar biaya admin ke QRIS yang tampil di web.',
