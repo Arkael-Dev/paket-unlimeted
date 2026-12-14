@@ -1,13 +1,16 @@
 # paket-unlimeted
 
-Bot Telegram pribadi untuk tembak paket Smartfren: beli dan aktifkan paket
-langsung dari Telegram, terutama untuk memperpanjang masa aktif paket
-unlimited. Logika API Smartfren diport dari aplikasi web smatpren
-(login OTP, cek pulsa dan masa aktif, katalog paket, beli potong pulsa,
-dan QRIS).
+Bot Telegram @unlimitedpaket_bot untuk tembak paket Smartfren: beli dan
+aktifkan paket langsung dari Telegram, terutama untuk memperpanjang masa
+aktif paket unlimited. Logika API Smartfren diport dari aplikasi web
+smatpren (login OTP, cek pulsa dan masa aktif, katalog paket, beli potong
+pulsa, dan QRIS).
 
-Bot ini pribadi: hanya satu ID Telegram (pemilik) yang bisa memakainya.
-Orang lain yang chat ke bot akan diabaikan.
+Menu, katalog, dan pembelian hanya untuk satu ID Telegram (pemilik).
+Pengguna lain hanya bisa memakai bot untuk mengirim screenshot bukti
+pembayaran biaya admin paket khusus admin dari web Arkael Paket
+(arkaelpaket.us.ci) beserta kode ordernya; bukti diteruskan ke pemilik
+dengan tombol Setujui/Tolak.
 
 ## Fitur
 
@@ -35,6 +38,16 @@ Orang lain yang chat ke bot akan diabaikan.
   menyarankan potong pulsa, sama seperti web.
 - Setelah pembelian berhasil, bot cek ulang dan menampilkan pulsa serta
   masa aktif terbaru.
+- **Bukti biaya admin paket khusus admin**: pengguna web Arkael Paket yang
+  membeli paket khusus admin membayar biaya admin (default Rp5.000) ke
+  QRIS owner, lalu mengirim screenshot bukti + kode order (`AP-XXXXXX`)
+  sebagai caption foto ke bot ini. Bukti diteruskan ke owner dengan
+  keterangan kode order, nomor Smartfren, SKU, biaya, dan pengirim, plus
+  tombol **Setujui** / **Tolak**. Setelah disetujui, pengguna diberi tahu
+  untuk bayar potong pulsa satu kali di web; bila ditolak, pengguna
+  diminta membuat order baru. Kode salah, kedaluwarsa (bukti maks 2 jam),
+  atau sudah diproses dibalas pesan jelas dan tidak diteruskan ke owner.
+  Order disimpan bersama web di file `ORDERS_FILE`.
 
 ## Persiapan
 
@@ -50,7 +63,10 @@ Butuh Node.js 18 atau lebih baru. Tidak ada dependensi npm.
    ```
 
    Isi `BOT_TOKEN`, `OWNER_ID`, dan `SESSION_SECRET` (teks acak panjang,
-   minimal 16 karakter). `SF_LANG` opsional.
+   minimal 16 karakter). `SF_LANG` opsional. Untuk alur biaya admin, isi
+   `ORDERS_FILE` menunjuk file order milik web Arkael Paket, contoh
+   `/opt/paketan-arkael/data/orders.json`, supaya bot dan web membaca
+   order yang sama.
 
 4. Jalankan:
 
@@ -110,7 +126,9 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 
 ## Keamanan
 
-- Hanya `OWNER_ID` yang dilayani; chat dari ID lain diabaikan.
+- Menu, katalog, dan pembelian hanya untuk `OWNER_ID`. ID lain hanya
+  dilayani alur kirim bukti biaya admin; tombol Setujui/Tolak hanya bisa
+  ditekan owner.
 - Sesi Smartfren (refresh token) disimpan terenkripsi AES-256-GCM di
   `data/session.enc` dengan izin file `600`. Kuncinya dari
   `SESSION_SECRET`. Token bot, refresh token, dan session tidak pernah
@@ -127,6 +145,8 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 ```text
 paket-unlimeted/
   bot.js                  # bot Telegram (polling, menu, alur login & beli)
+  adminfee.js             # alur bukti biaya admin: terima bukti, tombol owner
+  orders.js               # order biaya admin bersama web (salinan identik)
   botutil.js              # util murni: label Khusus Admin, error QRIS, input SKU
   catalog.js              # katalog 196 SKU: Hot SKU, kategori, cari, pagination
   skus.json               # data katalog SKU dari aplikasi web smatpren

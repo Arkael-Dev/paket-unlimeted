@@ -1,0 +1,215 @@
+'use strict';
+
+/**
+ * Alur bukti biaya admin paket khusus admin di bot Telegram.
+ *
+ * Pengguna non-owner hanya bisa memakai bot untuk satu hal: mengirim
+ * screenshot bukti pembayaran biaya admin beserta kode order (dibuat di
+ * web Arkael Paket) sebagai caption foto. Bukti diteruskan ke owner
+ * dengan tombol Setujui/Tolak. Menu, katalog, dan pembelian tetap
+ * khusus owner (di bot.js).
+ *
+ * Dependensi Telegram disuntik dari bot.js supaya alur ini bisa dites
+ * dengan stub tanpa jaringan.
+ */
+
+const { extractOrderId } = require('./orders');
+
+const INSTRUCTIONS = [
+  'Bot ini untuk mengirim bukti pembayaran biaya admin paket khusus admin Arkael Paket.',
+  '',
+  'Caranya:',
+  '1. Buka web Arkael Paket (arkaelpaket.us.ci), login nomor Smartfren, lalu buka detail paket khusus admin.',
+  '2. Bayar biaya admin ke QRIS yang tampil di web.',
+  '3. Kirim screenshot bukti pembayaran ke bot ini dengan kode order (contoh AP-ABC234) sebagai caption foto.',
+  '',
+  'Setelah admin menyetujui, kamu bisa bayar potong pulsa paket itu di web.',
+].join('\n');
+
+function createAdminFeeHandler(deps) {
+  const {
+    orders,
+    ownerId,
+    sendMessage,
+    sendPhoto,
+    answerCallback,
+    editCaption,
+    formatRp,
+  } = deps;
+
+  function proofCaption(order, from) {
+    const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
+    return [
+      'Bukti biaya admin paket khusus admin',
+      '',
+      `Kode order: ${order.id}`,
+      `Nomor Smartfren: ${order.mdn}`,
+      `Paket: ${order.sku}`,
+      `Biaya admin: ${formatRp(order.fee)}`,
+      `Pengirim: ${username} (ID ${from ? from.id : '-'})`,
+      '',
+      'Periksa bukti pembayaran, lalu setujui atau tolak.',
+    ].join('\n');
+  }
+
+  function decisionCaption(order, approved) {
+    return [
+      'Bukti biaya admin paket khusus admin',
+      '',
+      `Kode order: ${order.id}`,
+      `Nomor Smartfren: ${order.mdn}`,
+      `Paket: ${order.sku}`,
+      `Biaya admin: ${formatRp(order.fee)}`,
+      '',
+      approved
+        ? 'Keputusan: DISETUJUI. Pengguna sudah diberi tahu untuk bayar potong pulsa di web.'
+        : 'Keputusan: DITOLAK. Pengguna sudah diberi tahu untuk membuat order baru.',
+    ].join('\n');
+  }
+
+  /** Pesan dari non-owner: hanya alur kirim bukti, tanpa menu apa pun. */
+  async function handleNonOwnerMessage(msg) {
+    const chatId = msg.chat.id;
+    const photos = Array.isArray(msg.photo) ? msg.photo : null;
+    if (!photos || !photos.length) {
+      await sendMessage(chatId, INSTRUCTIONS);
+      return;
+    }
+    const orderId = extractOrderId(msg.caption || '');
+    if (!orderId) {
+      await sendMessage(
+        chatId,
+        'Foto diterima, tapi kode order tidak terbaca di caption. Kirim ulang screenshot bukti pembayaran dengan kode order (contoh AP-ABC234) sebagai caption foto.',
+      );
+      return;
+    }
+    const order = orders.get(orderId);
+    if (!order) {
+      await sendMessage(
+        chatId,
+        `Kode order ${orderId} tidak ditemukan. Periksa lagi kodenya di web Arkael Paket, lalu kirim ulang bukti dengan kode yang benar.`,
+      );
+      return;
+    }
+    if (order.status === 'expired') {
+      await sendMessage(
+        chatId,
+        `Kode order ${order.id} sudah kedaluwarsa. Buat order baru di web Arkael Paket, bayar biaya adminnya, lalu kirim bukti dengan kode order yang baru.`,
+      );
+      return;
+    }
+    if (order.status === 'proof_received') {
+      await sendMessage(
+        chatId,
+        `Bukti untuk kode order ${order.id} sudah diterima dan sedang menunggu persetujuan admin. Tidak perlu kirim ulang.`,
+      );
+      return;
+    }
+    if (order.status === 'approved') {
+      await sendMessage(
+        chatId,
+        `Kode order ${order.id} sudah disetujui admin. Kembali ke web Arkael Paket, buka detail paketnya, lalu tekan Bayar Potong Pulsa.`,
+      );
+      return;
+    }
+    if (order.status === 'rejected') {
+      await sendMessage(
+        chatId,
+        `Kode order ${order.id} sudah ditolak admin. Buat order baru di web Arkael Paket dan kirim bukti pembayaran yang jelas.`,
+      );
+      return;
+    }
+    if (order.status === 'used') {
+      await sendMessage(
+        chatId,
+        `Kode order ${order.id} sudah dipakai untuk pembelian. Buat order baru di web Arkael Paket bila ingin membeli lagi.`,
+      );
+      return;
+    }
+
+    // status pending_proof: simpan pengirim, tandai bukti diterima,
+    // lalu teruskan foto ke owner dengan tombol keputusan.
+    const updated = orders.update(order.id, {
+      status: 'proof_received',
+      proofAt: new Date().toISOString(),
+      telegramChatId: chatId,
+      telegramUserId: msg.from.id,
+    });
+    const largest = photos[photos.length - 1];
+    try {
+      await sendPhoto(ownerId, largest.file_id, proofCaption(updated, msg.from), {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: 'Setujui', callback_data: `fee:approve:${updated.id}` },
+              { text: 'Tolak', callback_data: `fee:reject:${updated.id}` },
+            ],
+          ],
+        },
+      });
+    } catch {
+      // Gagal meneruskan ke owner: kembalikan ke pending_proof supaya
+      // pengguna bisa mengirim ulang, bukti tidak hilang diam-diam.
+      orders.update(order.id, { status: 'pending_proof', proofAt: null });
+      await sendMessage(
+        chatId,
+        'Bukti gagal diteruskan ke admin. Coba kirim ulang screenshot bukti beserta kode ordernya.',
+      );
+      return;
+    }
+    await sendMessage(
+      chatId,
+      `Bukti pembayaran untuk kode order ${updated.id} diterima. Tunggu persetujuan admin. Setelah disetujui, kembali ke web Arkael Paket untuk bayar potong pulsa.`,
+    );
+  }
+
+  /**
+   * Callback tombol Setujui/Tolak. Hanya owner yang boleh memutuskan.
+   * Mengembalikan true bila callback ini memang callback biaya admin.
+   */
+  async function handleDecisionCallback(cb) {
+    const match = String((cb && cb.data) || '').match(/^fee:(approve|reject):(AP-[A-Z0-9]{6})$/);
+    if (!match) return false;
+    const action = match[1];
+    const orderId = match[2];
+    if (String(cb.from.id) !== String(ownerId)) {
+      await answerCallback(cb.id, 'Tombol ini hanya untuk admin.', true).catch(() => {});
+      return true;
+    }
+    const order = orders.get(orderId);
+    if (!order) {
+      await answerCallback(cb.id, 'Order tidak ditemukan.', true).catch(() => {});
+      return true;
+    }
+    if (order.status !== 'proof_received') {
+      await answerCallback(
+        cb.id,
+        `Order sudah diproses (status: ${order.status}).`,
+        true,
+      ).catch(() => {});
+      return true;
+    }
+    const approved = action === 'approve';
+    const updated = orders.update(order.id, {
+      status: approved ? 'approved' : 'rejected',
+      decidedAt: new Date().toISOString(),
+    });
+    await answerCallback(cb.id, approved ? 'Disetujui.' : 'Ditolak.').catch(() => {});
+    const chatId = cb.message && cb.message.chat ? cb.message.chat.id : null;
+    const messageId = cb.message ? cb.message.message_id : null;
+    if (chatId && messageId) {
+      await editCaption(chatId, messageId, decisionCaption(updated, approved)).catch(() => {});
+    }
+    if (updated.telegramChatId) {
+      const text = approved
+        ? `Pembayaran biaya admin untuk kode order ${updated.id} disetujui. Kembali ke web Arkael Paket (arkaelpaket.us.ci), buka detail paketnya, lalu tekan Bayar Potong Pulsa. Persetujuan ini satu kali pakai.`
+        : `Pembayaran biaya admin untuk kode order ${updated.id} ditolak admin. Periksa bukti pembayaranmu. Bila merasa sudah bayar dengan benar, buat order baru di web Arkael Paket dan kirim bukti yang jelas.`;
+      await sendMessage(updated.telegramChatId, text).catch(() => {});
+    }
+    return true;
+  }
+
+  return { handleNonOwnerMessage, handleDecisionCallback };
+}
+
+module.exports = { createAdminFeeHandler, INSTRUCTIONS };

@@ -1,11 +1,14 @@
 'use strict';
 
 /**
- * Bot Telegram paket-unlimeted.
- * Bot pribadi untuk tembak paket Smartfren (beli/aktifkan paket,
- * terutama perpanjang masa aktif unlimited) langsung dari Telegram.
+ * Bot Telegram paket-unlimeted (@unlimitedpaket_bot).
+ * Bot tembak paket Smartfren (beli/aktifkan paket, terutama perpanjang
+ * masa aktif unlimited) langsung dari Telegram untuk owner, plus alur
+ * bukti biaya admin paket khusus admin untuk pengguna web Arkael Paket:
+ * pengguna non-owner hanya bisa mengirim screenshot bukti + kode order,
+ * owner menyetujui/menolak dari bot ini. Menu, katalog, dan pembelian
+ * tetap khusus OWNER_ID.
  * Node >= 18, tanpa dependensi. Long polling Telegram Bot API.
- * Hanya OWNER_ID yang bisa memakai bot ini.
  */
 
 const fs = require('fs');
@@ -20,6 +23,8 @@ const {
   findSkuSuggestion,
 } = require('./botutil');
 const { createStore } = require('./store');
+const { createOrdersStore } = require('./orders');
+const { createAdminFeeHandler } = require('./adminfee');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 
@@ -70,6 +75,9 @@ if (SESSION_SECRET.length < 16) {
 
 sf.setLang(env.SF_LANG || 'id');
 const store = createStore({ secret: SESSION_SECRET });
+// Order biaya admin dipakai bersama web Arkael Paket. Di VPS, ORDERS_FILE
+// di .env bot harus menunjuk file orders milik web.
+const orders = createOrdersStore({ file: env.ORDERS_FILE || undefined });
 
 /* ---------------- util ---------------- */
 
@@ -185,6 +193,43 @@ async function sendQrPhoto(chatId, qrImage, caption) {
   }
 }
 
+/** Kirim foto yang sudah ada di Telegram (file_id), mis. teruskan bukti. */
+function sendPhotoById(chatId, photoFileId, caption, extra = {}) {
+  return tg('sendPhoto', {
+    chat_id: chatId,
+    photo: photoFileId,
+    caption: truncate(caption, 1000),
+    ...extra,
+  });
+}
+
+function answerCallback(callbackQueryId, text, showAlert) {
+  return tg('answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    text,
+    show_alert: Boolean(showAlert),
+  });
+}
+
+function editCaption(chatId, messageId, caption) {
+  return tg('editMessageCaption', {
+    chat_id: chatId,
+    message_id: messageId,
+    caption: truncate(caption, 1000),
+  });
+}
+
+/* Alur bukti biaya admin untuk pengguna non-owner (lihat adminfee.js). */
+const adminFee = createAdminFeeHandler({
+  orders,
+  ownerId: OWNER_ID,
+  sendMessage,
+  sendPhoto: sendPhotoById,
+  answerCallback,
+  editCaption,
+  formatRp: sf.formatRp,
+});
+
 /* ---------------- state & sesi ---------------- */
 
 const states = new Map();
@@ -299,7 +344,7 @@ async function handleBantuan(chatId) {
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/batal - batalkan proses yang sedang jalan',
       '',
-      'Bot ini pribadi, hanya pemilik yang bisa memakai. Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
+      'Menu bot ini hanya untuk pemilik. Pengguna web Arkael Paket yang membeli paket khusus admin mengirim screenshot bukti biaya admin ke bot ini; bukti diteruskan ke kamu dengan tombol Setujui/Tolak. Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
     ].join('\n'),
     { reply_markup: backToMenuKeyboard() },
   );
@@ -1040,7 +1085,12 @@ async function handleBuyQris(chatId) {
 /* ---------------- routing update ---------------- */
 
 async function handleMessage(msg) {
-  if (!msg || !msg.from || String(msg.from.id) !== OWNER_ID) return; // bot pribadi, diam saja
+  if (!msg || !msg.from) return;
+  if (String(msg.from.id) !== OWNER_ID) {
+    // Non-owner hanya alur kirim bukti biaya admin, tanpa menu apa pun.
+    await adminFee.handleNonOwnerMessage(msg);
+    return;
+  }
   const chatId = msg.chat.id;
   const text = (msg.text || '').trim();
   const st = stateFor(chatId);
@@ -1088,9 +1138,22 @@ async function handleMessage(msg) {
 }
 
 async function handleCallback(cb) {
-  if (!cb || !cb.from || String(cb.from.id) !== OWNER_ID) return; // bot pribadi, diam saja
-  const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
+  if (!cb || !cb.from) return;
   const data = cb.data || '';
+  if (data.startsWith('fee:')) {
+    // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
+    await adminFee.handleDecisionCallback(cb);
+    return;
+  }
+  if (String(cb.from.id) !== OWNER_ID) {
+    await tg('answerCallbackQuery', {
+      callback_query_id: cb.id,
+      text: 'Tombol ini hanya untuk admin.',
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+  const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
   const st = stateFor(chatId);
   try {
     if (data === 'pulsa_kurang' || data === 'pulsa_na') {
@@ -1182,10 +1245,16 @@ async function handleUpdate(update) {
       : update.callback_query && update.callback_query.message
         ? update.callback_query.message.chat.id
         : null;
+    const fromId = update.message
+      ? update.message.from && update.message.from.id
+      : update.callback_query && update.callback_query.from
+        ? update.callback_query.from.id
+        : null;
     if (chatId) {
-      await sendMessage(chatId, `Gagal: ${err.message}`, {
-        reply_markup: backToMenuKeyboard(),
-      }).catch(() => {});
+      // Keyboard menu hanya untuk owner; non-owner cukup pesan gagal.
+      const extra =
+        String(fromId) === OWNER_ID ? { reply_markup: backToMenuKeyboard() } : {};
+      await sendMessage(chatId, `Gagal: ${err.message}`, extra).catch(() => {});
     }
   }
 }
