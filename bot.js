@@ -319,9 +319,13 @@ async function ensureSession(chatId) {
 function mainMenuKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: 'Cek Pulsa & Masa Aktif', callback_data: 'cek' }],
       [{ text: 'Tembak Paket', callback_data: 'tembak' }],
       [{ text: 'Paket Aktif Saya', callback_data: 'paket_aktif' }],
+      [
+        { text: 'Poin', callback_data: 'poin' },
+        { text: 'Klaim Poin Harian', callback_data: 'klaim' },
+      ],
+      [{ text: 'Riwayat Transaksi', callback_data: 'riwayat' }],
       [
         { text: 'Login / Ganti Nomor', callback_data: 'login' },
         { text: 'Bantuan', callback_data: 'bantuan' },
@@ -356,6 +360,9 @@ async function handleBantuan(chatId) {
       '',
       '/menu - menu utama',
       '/cek - cek pulsa, masa aktif, dan paket aktif',
+      '/poin - saldo SmartPoin dan katalog hadiah',
+      '/klaim - klaim poin harian',
+      '/riwayat - riwayat transaksi',
       '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU / tempel link checkout, lalu bayar potong pulsa / QRIS',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/batal - batalkan proses yang sedang jalan',
@@ -460,6 +467,7 @@ async function handlePaketAktif(chatId) {
   const sess = await ensureSession(chatId);
   if (!sess) return;
   await sendMessage(chatId, 'Mengambil paket aktif...');
+  const account = await sf.getAccount(sess.sessionId, sess.mdn).catch(() => null);
   const plan = await sf.getActivePlan(sess.sessionId);
   if (!plan.packages.length && !plan.benefits.length) {
     await sendMessage(chatId, 'Tidak ada paket aktif yang terbaca dari server.', {
@@ -467,7 +475,18 @@ async function handlePaketAktif(chatId) {
     });
     return;
   }
-  const lines = ['Paket aktif saya:'];
+  const lines = [];
+  if (account) {
+    lines.push(
+      `Nomor: ${account.mdn}`,
+      `Status: ${account.statusLabel}`,
+      `Pulsa: ${sf.formatRp(account.balance)}`,
+      `Masa aktif: ${formatDate(account.validUntil)}`,
+    );
+    if (account.offerName) lines.push(`Penawaran: ${account.offerName}`);
+    lines.push('');
+  }
+  lines.push('Paket aktif saya:');
   for (const pkg of plan.packages) {
     const expiry = pkg.expiresLabel || (pkg.expires ? formatDate(pkg.expires) : '');
     lines.push(
@@ -993,10 +1012,11 @@ async function handleConfirmPulsa(chatId) {
     await sendMessage(chatId, `Menembak paket ${pkg.name}...`);
     const result = await sf.buyWithBalance(sess.sessionId, pkg, account.locationName || '');
     st.pkg = null;
+    const rawText = result.raw ? `\n\nRespons Smartfren:\n${truncate(JSON.stringify(result.raw), 1200)}` : '';
     if (result.success) {
-      await reportAfterBuy(chatId, `Berhasil. ${result.message || 'Paket aktif.'}`);
+      await reportAfterBuy(chatId, `Berhasil. ${result.message || 'Paket aktif.'}${rawText}`);
     } else {
-      await sendMessage(chatId, `Gagal menembak paket: ${result.message}`, {
+      await sendMessage(chatId, `Gagal menembak paket: ${result.message}${rawText}`, {
         reply_markup: backToMenuKeyboard(),
       });
     }
@@ -1108,6 +1128,219 @@ async function handleBuyQris(chatId) {
   }
 }
 
+/* ---------------- poin, klaim harian, riwayat ---------------- */
+
+async function handlePoin(chatId, page = 1, categoryId = null) {
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  await sendMessage(chatId, 'Mengambil SmartPoin dan katalog hadiah...');
+  const data = await sf.getRewards(sess.sessionId, { page, pageSize: PAGE_SIZE, categoryId });
+  const st = stateFor(chatId);
+  st.rewardCat = categoryId;
+  const lines = [
+    `SmartPoin: ${data.pointsLabel}${data.tier ? ` (level ${data.tier})` : ''}`,
+    '',
+    `Katalog hadiah (${data.total} hadiah), halaman ${data.page}/${data.totalPages}:`,
+    'Tap hadiah untuk detail dan tukar poin.',
+  ];
+  const rows = data.items.map((item) => [
+    {
+      text: truncate(`${item.name} — ${item.pointsLabel}${item.available ? '' : ' (habis)'}`, 60),
+      callback_data: `rw:${item.id}`,
+    },
+  ]);
+  if (data.categories.length) {
+    rows.push([{ text: 'Semua Kategori', callback_data: 'poin:1:0' }]);
+    for (let i = 0; i < data.categories.length; i += 2) {
+      rows.push(
+        data.categories.slice(i, i + 2).map((cat) => ({
+          text: truncate(cat.name, 28),
+          callback_data: `poin:1:${cat.id}`,
+        })),
+      );
+    }
+  }
+  const nav = paginationRow(data.page - 1, data.totalPages, (p) => `poin:${p + 1}:${categoryId || 0}`);
+  if (nav) rows.push(nav);
+  rows.push([
+    { text: 'Klaim Poin Harian', callback_data: 'klaim' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+}
+
+async function handleRewardDetail(chatId, id) {
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  await sendMessage(chatId, 'Mengambil detail hadiah...');
+  const detail = await sf.getRewardDetail(sess.sessionId, id);
+  const st = stateFor(chatId);
+  st.reward = detail;
+  const lines = [
+    detail.name,
+    `Kategori: ${detail.category}`,
+    `Biaya: ${detail.pointsLabel}`,
+    `SmartPoin kamu: ${sf.pointsLabel(detail.pointsBalance)}${detail.tier ? ` (level ${detail.tier})` : ''}`,
+  ];
+  if (detail.expiresAt) lines.push(`Berlaku s.d. ${formatDate(detail.expiresAt)}`);
+  if (detail.maxPerAccount) lines.push(`Maksimal ${detail.maxPerAccount}x per nomor`);
+  if (detail.description) lines.push('', detail.description);
+  if (detail.terms) lines.push('', 'Syarat:', detail.terms);
+  if (!detail.eligible && detail.reason) lines.push('', detail.reason);
+  const rows = [];
+  if (detail.eligible) rows.push([{ text: `Tukar ${detail.pointsLabel}`, callback_data: `rwok:${detail.id}` }]);
+  rows.push([
+    { text: 'Kembali ke Poin', callback_data: 'poin' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+}
+
+async function handleRewardConfirm(chatId, id) {
+  const st = stateFor(chatId);
+  const detail = st.reward;
+  if (!detail || detail.id !== id) {
+    await handleRewardDetail(chatId, id);
+    return;
+  }
+  await sendMessage(
+    chatId,
+    `Yakin tukar poin?\n\n${detail.name}\nBiaya: ${detail.pointsLabel}\nPenukaran bersifat final, poin langsung berkurang.`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Ya, tukar poin', callback_data: `rwgo:${id}` }],
+          [{ text: 'Batal', callback_data: 'poin' }],
+        ],
+      },
+    },
+  );
+}
+
+async function handleRewardGo(chatId, id) {
+  const st = stateFor(chatId);
+  if (st.busy) return;
+  st.busy = true;
+  try {
+    const sess = await ensureSession(chatId);
+    if (!sess) return;
+    await sendMessage(chatId, 'Menukar poin...');
+    const result = await sf.redeemReward(sess.sessionId, id);
+    st.reward = null;
+    const lines = [result.message];
+    if (result.pointsRemainingLabel) lines.push(`Sisa SmartPoin: ${result.pointsRemainingLabel}`);
+    for (const voucher of result.vouchers) lines.push(`Kode voucher ${voucher.label}: ${voucher.code}`);
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Poin', callback_data: 'poin' }],
+          [{ text: 'Menu Utama', callback_data: 'menu' }],
+        ],
+      },
+    });
+  } finally {
+    st.busy = false;
+  }
+}
+
+function dailyLines(daily) {
+  const lines = ['Klaim Poin Harian', '', daily.message];
+  if (daily.days.length) {
+    lines.push('');
+    for (const day of daily.days) {
+      const mark = day.checked ? '[sudah]' : daily.day === day.day ? '[hari ini]' : '[belum]';
+      lines.push(`Hari ${day.day}: ${day.points} poin${day.rewardName ? ` + ${day.rewardName}` : ''} ${mark}`);
+    }
+  }
+  return lines;
+}
+
+async function handleKlaim(chatId) {
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  await sendMessage(chatId, 'Mengecek klaim poin harian...');
+  const [daily, summary] = await Promise.all([
+    sf.getDailyCheckIn(sess.sessionId),
+    sf.getPointSummary(sess.sessionId).catch(() => null),
+  ]);
+  const lines = dailyLines(daily);
+  if (summary) lines.splice(2, 0, `SmartPoin: ${summary.pointsLabel}${summary.tier ? ` (level ${summary.tier})` : ''}`, '');
+  const rows = [];
+  if (daily.canClaim) {
+    rows.push([{ text: `Klaim ${daily.nextPoints} poin`, callback_data: 'klaimgo' }]);
+  }
+  rows.push([
+    { text: 'Poin', callback_data: 'poin' },
+    { text: 'Menu Utama', callback_data: 'menu' },
+  ]);
+  await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+}
+
+async function handleKlaimGo(chatId) {
+  const st = stateFor(chatId);
+  if (st.busy) return;
+  st.busy = true;
+  try {
+    const sess = await ensureSession(chatId);
+    if (!sess) return;
+    await sendMessage(chatId, 'Mengklaim poin harian...');
+    const result = await sf.claimDailyCheckIn(sess.sessionId);
+    const lines = [result.message];
+    if (result.pointsRemaining !== null) lines.push(`SmartPoin sekarang: ${sf.pointsLabel(result.pointsRemaining)}`);
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Poin', callback_data: 'poin' }],
+          [{ text: 'Menu Utama', callback_data: 'menu' }],
+        ],
+      },
+    });
+  } finally {
+    st.busy = false;
+  }
+}
+
+const HISTORY_FILTERS = [
+  ['semua', 'Semua'],
+  ['paket', 'Paket'],
+  ['pulsa', 'Pulsa'],
+  ['poin', 'Poin'],
+];
+
+async function handleRiwayat(chatId, filter = 'semua', page = 0) {
+  const sess = await ensureSession(chatId);
+  if (!sess) return;
+  const st = stateFor(chatId);
+  if (!st.history) {
+    await sendMessage(chatId, 'Mengambil riwayat transaksi...');
+    st.history = await sf.getHistory(sess.sessionId);
+  }
+  const items = filter === 'semua' ? st.history : st.history.filter((item) => item.kind === filter);
+  const result = catalog.paginate(items, page, PAGE_SIZE);
+  const statusLabel = { success: 'Berhasil', failed: 'Gagal', pending: 'Proses', unknown: 'Tanpa status' };
+  const lines = [`Riwayat transaksi — ${filter} (${items.length})`];
+  if (!result.items.length) lines.push('', 'Tidak ada transaksi pada filter ini.');
+  for (const item of result.items) {
+    lines.push(
+      '',
+      `${item.title}${item.amountLabel ? ` — ${item.amountLabel}` : ''}`,
+      [item.date ? formatDate(item.date) : '', statusLabel[item.status], item.subtitle]
+        .filter(Boolean)
+        .join(' - '),
+    );
+  }
+  const rows = [
+    HISTORY_FILTERS.map(([key, label]) => ({
+      text: key === filter ? `[${label}]` : label,
+      callback_data: `rw2:${key}:0`,
+    })),
+  ];
+  const nav = paginationRow(result.page, result.pages, (p) => `rw2:${filter}:${p}`);
+  if (nav) rows.push(nav);
+  rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
+  await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+}
+
 /* ---------------- routing update ---------------- */
 
 async function handleMessage(msg) {
@@ -1138,6 +1371,13 @@ async function handleMessage(msg) {
       await showMenu(chatId, 'Dibatalkan.');
     } else if (cmd === '/cek') {
       await handleCek(chatId);
+    } else if (cmd === '/poin') {
+      await handlePoin(chatId);
+    } else if (cmd === '/klaim') {
+      await handleKlaim(chatId);
+    } else if (cmd === '/riwayat') {
+      stateFor(chatId).history = null;
+      await handleRiwayat(chatId);
     } else if (cmd === '/tembak') {
       await handleTembak(chatId);
     } else if (cmd === '/login') {
@@ -1217,6 +1457,21 @@ async function handleCallback(cb) {
       await handleTembak(chatId);
     } else if (data === 'paket_aktif') {
       await handlePaketAktif(chatId);
+    } else if (data === 'poin' || (m = data.match(/^poin:(\d+):(\d+)$/))) {
+      await handlePoin(chatId, m ? Number(m[1]) : 1, m && Number(m[2]) ? Number(m[2]) : null);
+    } else if ((m = data.match(/^rw:(\d+)$/))) {
+      await handleRewardDetail(chatId, Number(m[1]));
+    } else if ((m = data.match(/^rwok:(\d+)$/))) {
+      await handleRewardConfirm(chatId, Number(m[1]));
+    } else if ((m = data.match(/^rwgo:(\d+)$/))) {
+      await handleRewardGo(chatId, Number(m[1]));
+    } else if (data === 'klaim') {
+      await handleKlaim(chatId);
+    } else if (data === 'klaimgo') {
+      await handleKlaimGo(chatId);
+    } else if (data === 'riwayat' || (m = data.match(/^rw2:(semua|paket|pulsa|poin):(\d+)$/))) {
+      if (data === 'riwayat') st.history = null;
+      await handleRiwayat(chatId, m ? m[1] : 'semua', m ? Number(m[2]) : 0);
     } else if (data === 'login') {
       await startLogin(chatId);
     } else if (data === 'bantuan') {

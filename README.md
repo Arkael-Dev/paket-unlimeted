@@ -181,3 +181,5 @@ node --test
 
 Tes memakai fetch tiruan, tidak menghubungi server Smartfren dan tidak
 memakai uang sungguhan.
+
+Menu owner: Tembak Paket, Paket Aktif Saya, Poin (SmartPoin + katalog hadiah + tukar poin), Klaim Poin Harian, Riwayat Transaksi (filter Paket/Pulsa/Poin), Login/Ganti Nomor, Bantuan. Perintah: /poin, /klaim, /riwayat.
