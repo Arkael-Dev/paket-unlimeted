@@ -769,15 +769,25 @@ async function showPackageDetail(chatId, sess, pkg, note) {
     lines.push('', `Syarat & Ketentuan: ${pkg.tncUrl}`);
   }
   if (note) lines.push('', note);
+  // Paket khusus admin ditolak QRIS Smartfren (ER 10, terbukti live):
+  // jangan tawarkan QRIS, hanya potong pulsa.
+  const qrisBlocked = isAdminOnlyCode(pkg.code);
   lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
   if (!pulsaMode) {
     lines.push('Paket ini tidak bisa dibayar potong pulsa. Pakai QRIS saja.');
   } else if (enough) {
     lines.push(`Pulsa setelah beli: ${sf.formatRp(account.balance - pkg.price)}`);
+  } else if (qrisBlocked) {
+    lines.push(
+      `Pulsa tidak cukup untuk potong pulsa (kurang ${sf.formatRp(pkg.price - account.balance)}). Isi pulsa dulu, paket ini tidak bisa dibayar QRIS.`,
+    );
   } else {
     lines.push(
       `Pulsa tidak cukup untuk potong pulsa (kurang ${sf.formatRp(pkg.price - account.balance)}). Pakai QRIS saja.`,
     );
+  }
+  if (qrisBlocked) {
+    lines.push('', 'Paket ini hanya bisa dibayar potong pulsa, QRIS Smartfren menolaknya.');
   }
   lines.push('', 'Bayar pakai apa?');
   const rows = [];
@@ -788,7 +798,7 @@ async function showPackageDetail(chatId, sess, pkg, note) {
   } else {
     rows.push([{ text: 'Potong Pulsa (pulsa tidak cukup)', callback_data: 'pulsa_kurang' }]);
   }
-  rows.push([{ text: 'Bayar QRIS', callback_data: 'buy_qris' }]);
+  if (!qrisBlocked) rows.push([{ text: 'Bayar QRIS', callback_data: 'buy_qris' }]);
   rows.push([{ text: 'Batal', callback_data: 'batal' }]);
   await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
 }
