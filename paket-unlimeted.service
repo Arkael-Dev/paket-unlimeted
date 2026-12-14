@@ -1,0 +1,17 @@
+[Unit]
+Description=Bot Telegram paket-unlimeted (tembak paket Smartfren)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Ganti User bila bot dijalankan dengan user lain.
+User=clip
+WorkingDirectory=/opt/paket-unlimeted
+EnvironmentFile=/opt/paket-unlimeted/.env
+ExecStart=/usr/bin/node /opt/paket-unlimeted/bot.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

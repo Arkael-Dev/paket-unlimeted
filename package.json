@@ -1,0 +1,1 @@
+{"description":"Bot Telegram pribadi untuk tembak paket Smartfren (perpanjang masa aktif unlimited).","engines":{"node":">=18"},"main":"bot.js","name":"paket-unlimeted","private":true,"scripts":{"start":"node bot.js","test":"node --test"},"version":"1.0.0"}
