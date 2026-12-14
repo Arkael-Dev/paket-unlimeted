@@ -6,11 +6,12 @@ aktif paket unlimited. Logika API Smartfren diport dari aplikasi web
 smatpren (login OTP, cek pulsa dan masa aktif, katalog paket, beli potong
 pulsa, dan QRIS).
 
-Menu, katalog, dan pembelian hanya untuk satu ID Telegram (pemilik).
-Pengguna lain hanya bisa memakai bot untuk mengirim screenshot bukti
-pembayaran biaya admin paket khusus admin dari web Arkael Paket
-(arkaelpaket.us.ci) beserta kode ordernya; bukti diteruskan ke pemilik
-dengan tombol Setujui/Tolak.
+Menu dan katalog hanya untuk satu ID Telegram (pemilik). Pengguna lain
+memakai bot untuk mengirim screenshot bukti pembayaran biaya admin paket
+khusus admin dari web Arkael Paket (arkaelpaket.us.ci) beserta kode
+ordernya; bukti diteruskan ke pemilik dengan tombol Setujui/Tolak.
+Sesudah disetujui, pembeli mengaktifkan paketnya sendiri dari bot dengan
+potong pulsa (login OTP nomornya sendiri, sekali pakai).
 
 ## Fitur
 
@@ -43,11 +44,21 @@ dengan tombol Setujui/Tolak.
   QRIS owner, lalu mengirim screenshot bukti + kode order (`AP-XXXXXX`)
   sebagai caption foto ke bot ini. Bukti diteruskan ke owner dengan
   keterangan kode order, nomor Smartfren, SKU, biaya, dan pengirim, plus
-  tombol **Setujui** / **Tolak**. Setelah disetujui, pengguna diberi tahu
-  untuk bayar potong pulsa satu kali di web; bila ditolak, pengguna
-  diminta membuat order baru. Kode salah, kedaluwarsa (bukti maks 2 jam),
-  atau sudah diproses dibalas pesan jelas dan tidak diteruskan ke owner.
-  Order disimpan bersama web di file `ORDERS_FILE`.
+  tombol **Setujui** / **Tolak**. Setelah disetujui, pembeli menerima
+  tombol **Aktifkan Paket (Potong Pulsa)** di bot ini (juga ditawarkan
+  lagi bila pembeli mengirim /start atau pesan apa pun selama order masih
+  approved): pembeli login nomor Smartfren-nya sendiri lewat OTP (nomor
+  harus sama dengan nomor di order), melihat paket, harga, dan pulsanya,
+  lalu konfirmasi eksplisit sebelum pulsa dipotong. Aktivasi sukses
+  menandai order `used` dan owner dinotifikasi; aktivasi gagal (pulsa
+  kurang / ditolak Smartfren) tidak menghanguskan persetujuan. Persetujuan
+  hanya sekali pakai: order `used` tidak ditawari tombol lagi dan
+  aktivasi kedua ditolak, membeli lagi harus bayar biaya admin lagi dan
+  disetujui lagi. Pembeli juga tetap bisa bayar potong pulsa di web.
+  Bila ditolak, pengguna diminta membuat order baru. Kode salah,
+  kedaluwarsa (bukti maks 2 jam), atau sudah diproses dibalas pesan jelas
+  dan tidak diteruskan ke owner. Order disimpan bersama web di file
+  `ORDERS_FILE`.
 
 ## Persiapan
 
@@ -126,13 +137,17 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 
 ## Keamanan
 
-- Menu, katalog, dan pembelian hanya untuk `OWNER_ID`. ID lain hanya
-  dilayani alur kirim bukti biaya admin; tombol Setujui/Tolak hanya bisa
-  ditekan owner.
-- Sesi Smartfren (refresh token) disimpan terenkripsi AES-256-GCM di
-  `data/session.enc` dengan izin file `600`. Kuncinya dari
-  `SESSION_SECRET`. Token bot, refresh token, dan session tidak pernah
-  dicetak ke log atau dikirim ke Telegram.
+- Menu dan katalog hanya untuk `OWNER_ID`. ID lain hanya dilayani alur
+  kirim bukti biaya admin dan aktivasi paket order-nya sendiri yang sudah
+  disetujui (SKU order itu saja, tanpa katalog/menu lain); tombol
+  Setujui/Tolak hanya bisa ditekan owner, tombol aktivasi hanya bisa
+  dipakai pemilik order.
+- Sesi Smartfren owner (refresh token) disimpan terenkripsi AES-256-GCM di
+  `data/session.enc` dengan izin file `600`. Sesi pembeli disimpan
+  terpisah per pengguna Telegram di `data/buyer-sessions.enc` (enkripsi
+  dan izin yang sama), jadi sesi owner tidak pernah tertimpa sesi pembeli.
+  Kuncinya dari `SESSION_SECRET`. Token bot, OTP, refresh token, dan
+  session tidak pernah dicetak ke log atau dikirim ke Telegram.
 - Jangan commit file `.env` dan folder `data/` ke repo (sudah masuk
   `.gitignore`).
 - Kalau `SESSION_SECRET` diganti, sesi tersimpan tidak bisa dibaca lagi
@@ -146,6 +161,7 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 paket-unlimeted/
   bot.js                  # bot Telegram (polling, menu, alur login & beli)
   adminfee.js             # alur bukti biaya admin: terima bukti, tombol owner
+  buyer.js                # aktivasi pembeli disetujui: OTP, konfirmasi, potong pulsa
   orders.js               # order biaya admin bersama web (salinan identik)
   botutil.js              # util murni: label Khusus Admin, error QRIS, input SKU
   catalog.js              # katalog 196 SKU: Hot SKU, kategori, cari, pagination

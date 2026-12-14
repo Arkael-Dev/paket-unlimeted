@@ -6,8 +6,9 @@
  * Pengguna non-owner hanya bisa memakai bot untuk satu hal: mengirim
  * screenshot bukti pembayaran biaya admin beserta kode order (dibuat di
  * web Arkael Paket) sebagai caption foto. Bukti diteruskan ke owner
- * dengan tombol Setujui/Tolak. Menu, katalog, dan pembelian tetap
- * khusus owner (di bot.js).
+ * dengan tombol Setujui/Tolak. Sesudah disetujui, pembeli diberi tombol
+ * aktivasi potong pulsa di bot (alur login OTP + beli ada di buyer.js,
+ * sekali pakai). Menu dan katalog tetap khusus owner (di bot.js).
  *
  * Dependensi Telegram disuntik dari bot.js supaya alur ini bisa dites
  * dengan stub tanpa jaringan.
@@ -23,7 +24,7 @@ const INSTRUCTIONS = [
   '2. Bayar biaya admin ke QRIS yang tampil di web.',
   '3. Kirim screenshot bukti pembayaran ke bot ini dengan kode order (contoh AP-ABC234) sebagai caption foto.',
   '',
-  'Setelah admin menyetujui, kamu bisa bayar potong pulsa paket itu di web.',
+  'Setelah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini dan kamu juga bisa bayar potong pulsa di web. Persetujuan hanya sekali pakai.',
 ].join('\n');
 
 function createAdminFeeHandler(deps) {
@@ -62,7 +63,7 @@ function createAdminFeeHandler(deps) {
       `Biaya admin: ${formatRp(order.fee)}`,
       '',
       approved
-        ? 'Keputusan: DISETUJUI. Pengguna sudah diberi tahu untuk bayar potong pulsa di web.'
+        ? 'Keputusan: DISETUJUI. Pengguna sudah diberi tahu dan diberi tombol aktivasi potong pulsa di bot (bisa juga di web).'
         : 'Keputusan: DITOLAK. Pengguna sudah diberi tahu untuk membuat order baru.',
     ].join('\n');
   }
@@ -106,9 +107,18 @@ function createAdminFeeHandler(deps) {
       return;
     }
     if (order.status === 'approved') {
+      // Sudah disetujui: beri tombol aktivasi langsung di bot
+      // (callback buy1:start:<id> ditangani buyer.js, sekali pakai).
       await sendMessage(
         chatId,
-        `Kode order ${order.id} sudah disetujui admin. Kembali ke web Arkael Paket, buka detail paketnya, lalu tekan Bayar Potong Pulsa.`,
+        `Kode order ${order.id} sudah disetujui admin. Tekan tombol di bawah untuk mengaktifkan paket dengan potong pulsa dari bot ini, atau kembali ke web Arkael Paket dan tekan Bayar Potong Pulsa. Persetujuan ini sekali pakai.`,
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'Aktifkan Paket (Potong Pulsa)', callback_data: `buy1:start:${order.id}` }],
+            ],
+          },
+        },
       );
       return;
     }
@@ -159,7 +169,7 @@ function createAdminFeeHandler(deps) {
     }
     await sendMessage(
       chatId,
-      `Bukti pembayaran untuk kode order ${updated.id} diterima. Tunggu persetujuan admin. Setelah disetujui, kembali ke web Arkael Paket untuk bayar potong pulsa.`,
+      `Bukti pembayaran untuk kode order ${updated.id} diterima. Tunggu persetujuan admin. Setelah disetujui, tombol aktivasi potong pulsa muncul di bot ini dan kamu juga bisa bayar potong pulsa di web Arkael Paket.`,
     );
   }
 
@@ -202,9 +212,18 @@ function createAdminFeeHandler(deps) {
     }
     if (updated.telegramChatId) {
       const text = approved
-        ? `Pembayaran biaya admin untuk kode order ${updated.id} disetujui. Kembali ke web Arkael Paket (arkaelpaket.us.ci), buka detail paketnya, lalu tekan Bayar Potong Pulsa. Persetujuan ini satu kali pakai.`
+        ? `Pembayaran biaya admin untuk kode order ${updated.id} disetujui. Tekan tombol Aktifkan Paket (Potong Pulsa) di bawah untuk mengaktifkan paket langsung dari bot ini, atau kembali ke web Arkael Paket (arkaelpaket.us.ci), buka detail paketnya, lalu tekan Bayar Potong Pulsa. Persetujuan ini hanya sekali pakai; sesudah paket aktif, membeli lagi harus bayar biaya admin lagi.`
         : `Pembayaran biaya admin untuk kode order ${updated.id} ditolak admin. Periksa bukti pembayaranmu. Bila merasa sudah bayar dengan benar, buat order baru di web Arkael Paket dan kirim bukti yang jelas.`;
-      await sendMessage(updated.telegramChatId, text).catch(() => {});
+      const extra = approved
+        ? {
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: 'Aktifkan Paket (Potong Pulsa)', callback_data: `buy1:start:${updated.id}` }],
+              ],
+            },
+          }
+        : {};
+      await sendMessage(updated.telegramChatId, text, extra).catch(() => {});
     }
     return true;
   }

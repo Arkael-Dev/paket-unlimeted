@@ -5,8 +5,10 @@
  * Bot tembak paket Smartfren (beli/aktifkan paket, terutama perpanjang
  * masa aktif unlimited) langsung dari Telegram untuk owner, plus alur
  * bukti biaya admin paket khusus admin untuk pengguna web Arkael Paket:
- * pengguna non-owner hanya bisa mengirim screenshot bukti + kode order,
- * owner menyetujui/menolak dari bot ini. Menu, katalog, dan pembelian
+ * pengguna non-owner mengirim screenshot bukti + kode order, owner
+ * menyetujui/menolak dari bot ini, lalu pembeli yang disetujui bisa
+ * mengaktifkan paketnya sendiri dari bot dengan potong pulsa (login OTP
+ * nomornya sendiri, sekali pakai, lihat buyer.js). Menu dan katalog
  * tetap khusus OWNER_ID.
  * Node >= 18, tanpa dependensi. Long polling Telegram Bot API.
  */
@@ -25,6 +27,7 @@ const {
 const { createStore } = require('./store');
 const { createOrdersStore } = require('./orders');
 const { createAdminFeeHandler } = require('./adminfee');
+const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 
@@ -230,6 +233,19 @@ const adminFee = createAdminFeeHandler({
   formatRp: sf.formatRp,
 });
 
+/* Aktivasi paket khusus admin oleh pembeli yang disetujui (buyer.js).
+ * Sesi pembeli terpisah dari sesi owner: data/buyer-sessions.enc. */
+const buyer = createBuyerHandler({
+  orders,
+  ownerId: OWNER_ID,
+  sendMessage,
+  answerCallback,
+  sf,
+  findPackage: catalog.byCode,
+  sessions: createBuyerSessionsStore({ secret: SESSION_SECRET }),
+  formatRp: sf.formatRp,
+});
+
 /* ---------------- state & sesi ---------------- */
 
 const states = new Map();
@@ -344,7 +360,7 @@ async function handleBantuan(chatId) {
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/batal - batalkan proses yang sedang jalan',
       '',
-      'Menu bot ini hanya untuk pemilik. Pengguna web Arkael Paket yang membeli paket khusus admin mengirim screenshot bukti biaya admin ke bot ini; bukti diteruskan ke kamu dengan tombol Setujui/Tolak. Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
+      'Menu bot ini hanya untuk pemilik. Pengguna web Arkael Paket yang membeli paket khusus admin mengirim screenshot bukti biaya admin ke bot ini; bukti diteruskan ke kamu dengan tombol Setujui/Tolak. Sesudah kamu setujui, pembeli dapat tombol aktivasi di bot ini dan mengaktifkan paketnya sendiri dengan potong pulsa (login OTP nomornya sendiri, persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
     ].join('\n'),
     { reply_markup: backToMenuKeyboard() },
   );
@@ -1097,7 +1113,13 @@ async function handleBuyQris(chatId) {
 async function handleMessage(msg) {
   if (!msg || !msg.from) return;
   if (String(msg.from.id) !== OWNER_ID) {
-    // Non-owner hanya alur kirim bukti biaya admin, tanpa menu apa pun.
+    // Non-owner: alur aktivasi pembeli yang sedang jalan (nomor/OTP)
+    // didahulukan; teks lain dari pembeli yang sudah disetujui ditawari
+    // tombol aktivasi; sisanya instruksi / kirim bukti biaya admin.
+    // Tanpa menu apa pun.
+    if (await buyer.handleMessage(msg)) return;
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    if (!hasPhoto && (await buyer.offerActivation(msg.chat.id, msg.from.id))) return;
     await adminFee.handleNonOwnerMessage(msg);
     return;
   }
@@ -1153,6 +1175,12 @@ async function handleCallback(cb) {
   if (data.startsWith('fee:')) {
     // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
     await adminFee.handleDecisionCallback(cb);
+    return;
+  }
+  if (data.startsWith('buy1:')) {
+    // Tombol aktivasi pembeli; handler memvalidasi kepemilikan order
+    // dan status approved (sekali pakai) sebelum apa pun.
+    await buyer.handleCallback(cb);
     return;
   }
   if (String(cb.from.id) !== OWNER_ID) {

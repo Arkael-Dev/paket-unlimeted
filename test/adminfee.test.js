@@ -186,6 +186,11 @@ test('owner approve: status approved, pengguna diberi tahu, pesan owner diubah',
   assert.equal(calls.messages[0].chatId, USER_CHAT);
   assert.match(calls.messages[0].text, /disetujui/);
   assert.match(calls.messages[0].text, /Bayar Potong Pulsa/);
+  assert.match(calls.messages[0].text, /sekali pakai/);
+  const activateButtons = calls.messages[0].extra.reply_markup.inline_keyboard[0];
+  assert.equal(activateButtons.length, 1);
+  assert.equal(activateButtons[0].text, 'Aktifkan Paket (Potong Pulsa)');
+  assert.equal(activateButtons[0].callback_data, `buy1:start:${order.id}`);
 });
 
 test('owner reject: status rejected, pengguna diberi tahu buat order baru', async (t) => {
