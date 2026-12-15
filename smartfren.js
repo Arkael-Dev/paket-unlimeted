@@ -968,6 +968,20 @@ function dailyVariants(session, opts = {}) {
     const mdn = normalizeMdn(opts.mdn);
     variants.push({ name: 'mdn', query: `?mdn=${encodeURIComponent(mdn)}`, headers: { ...both(session), mdn } });
   }
+  // Bentuk engine lain yang belum pernah dicoba live (semua varian di atas
+  // ditolak 400 "salah format" dari VPS, padahal request referensi sudah
+  // identik): Accept JSON eksplisit, skema Authorization Session seperti
+  // Paggr, query flag seperti smartpoin/status?smartpoin-status, tanpa
+  // Content-Type pada GET, dan token SmartPoin sebagai kredensial.
+  const noCt = { ...deviceHeaders(), ...both(session), Accept: 'application/json' };
+  delete noCt['Content-Type'];
+  variants.push(
+    { name: 'accept', headers: { ...both(session), Accept: 'application/json', 'Accept-Language': 'id-ID,id;q=0.9' } },
+    { name: 'session', headers: { Authorization: `Session ${session}`, sessionId: session, 'Accept-Language': LANG } },
+    { name: 'flag', query: '?check-in', headers: both(session) },
+    { name: 'no-ct', web: true, headers: noCt },
+    { name: 'poin', poinToken: true },
+  );
   return variants;
 }
 
@@ -984,8 +998,17 @@ async function dailyRequest(session, method, opts = {}, onlyVariant = null) {
   let lastError = null;
   for (const variant of variants) {
     tried.push(variant.name);
+    let headers = variant.headers;
+    if (variant.poinToken) {
+      try {
+        const point = await pointSession(session);
+        headers = { Authorization: `Bearer ${point.token}`, sessionId: point.token, 'Accept-Language': LANG };
+      } catch {
+        continue;
+      }
+    }
     const res = await fetchJson(`${HOSTS.engine}/v3/treasurehunt/check-in${variant.query || ''}`, {
-      method, headers: variant.headers, web: Boolean(variant.web),
+      method, headers, web: Boolean(variant.web),
     });
     const status = pick(res.json, 'status');
     const code = pick(res.json, 'code');
