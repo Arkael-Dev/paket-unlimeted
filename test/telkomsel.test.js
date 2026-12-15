@@ -224,25 +224,32 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
 
-  // Regresi HTTP 400 token (tes live 16 Des 2026): authorize hanya
-  // cookie sesi tokenId tanpa amlbcookie, token POST tanpa body dengan
-  // parameter di query string dan header secukupnya.
+  // Regresi "Client authentication failed" (tes live 16 Des 2026):
+  // authorize membawa amlbcookie + cookie sesi, client authentication
+  // token lewat Authorization Basic + body form, secret tidak di URL.
   const authorizeReq = requests[2];
-  assert.equal(authorizeReq.init.headers.Cookie, 'iPlanetDirectoryPro=tok-9');
-  assert.equal('Sec-Fetch-Site' in authorizeReq.init.headers, false);
+  assert.equal(
+    authorizeReq.init.headers.Cookie,
+    'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
+  );
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
-  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
-  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
-  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
-  assert.ok(tokenUrl.searchParams.get('client_id'));
-  assert.ok(tokenUrl.searchParams.get('client_secret'));
+  assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.equal('body' in tokenReq.init, false);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal('Sec-Fetch-Site' in tokenReq.init.headers, false);
+  const tokenBody = new URLSearchParams(tokenReq.init.body);
+  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
+  assert.equal(tokenBody.get('code'), 'code-9');
+  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.ok(tokenBody.get('client_id'));
+  assert.equal(tokenBody.has('client_secret'), false);
+  const basic = tokenReq.init.headers.Authorization;
+  assert.match(basic, /^Basic [A-Za-z0-9+/]+={0,2}$/);
+  const decoded = Buffer.from(basic.slice('Basic '.length), 'base64').toString('utf8');
+  const [basicClientId, ...basicSecretParts] = decoded.split(':');
+  assert.equal(basicClientId, tokenBody.get('client_id'));
+  assert.ok(basicSecretParts.join(':').length > 0);
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
   assert.equal(result.orderId, 'ORD9');

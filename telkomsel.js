@@ -241,11 +241,16 @@ function createTelkomselProvider(options = {}) {
     if (res.status !== 200 || !res.json || !res.json.tokenId) {
       throw new TelkomselError('Kode OTP ditolak server Telkomsel.', 'OTP_REJECTED');
     }
-    // OTP sudah terpakai sejak titik ini. Authorize hanya memakai
-    // cookie sesi dari tokenId, tanpa cookie load-balancer amlbcookie:
-    // mencampur keduanya membuat kode otorisasi ditolak saat ditukar
-    // token (HTTP 400) pada tes live 16 Des 2026.
-    const sessionCookie = `iPlanetDirectoryPro=${res.json.tokenId}`;
+    // OTP sudah terpakai sejak titik ini. Authorize memakai cookie
+    // load-balancer amlbcookie + cookie sesi tokenId, persis alur
+    // referensi telbot, supaya kode otorisasi terikat sesi yang sama.
+    const sessionCookie = [
+      pending.cookie,
+      cookieValue(res.setCookies, 'iPlanetDirectoryPro') ||
+        `iPlanetDirectoryPro=${res.json.tokenId}`,
+    ]
+      .filter(Boolean)
+      .join('; ');
 
     const authorizeParams = new URLSearchParams({
       client_id: CLIENT_ID,
@@ -258,12 +263,7 @@ function createTelkomselProvider(options = {}) {
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/authorize?${authorizeParams}`,
       {
         method: 'GET',
-        headers: {
-          Origin: LOGIN_ORIGIN,
-          Referer: `${LOGIN_ORIGIN}/`,
-          'User-Agent': USER_AGENT,
-          Cookie: sessionCookie,
-        },
+        headers: browserHeaders({ Cookie: sessionCookie }),
       },
     );
     let code = '';
@@ -281,27 +281,29 @@ function createTelkomselProvider(options = {}) {
       );
     }
 
-    // Parameter token wajib di query string untuk CIAM ini, body kosong
-    // tanpa body sama sekali, header secukupnya seperti klien web.
-    const tokenParams = new URLSearchParams({
+    // Tes live 16 Des 2026: client_secret di query string ditolak
+    // "Client authentication failed" (HTTP 400). Client authentication
+    // dikirim cara standar OAuth2: Authorization Basic
+    // base64(client_id:client_secret) + parameter grant di body form.
+    // Secret tidak lagi ditaruh di URL.
+    const tokenBody = new URLSearchParams({
       grant_type: 'authorization_code',
       client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
       redirect_uri: REDIRECT_URI,
       code,
-      response_type: 'code',
     });
+    const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`, 'utf8').toString(
+      'base64',
+    );
     const token = await rawRequest(
-      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
-        headers: {
+        headers: browserHeaders({
           'Content-Type': 'application/x-www-form-urlencoded',
-          Accept: 'application/json',
-          Origin: LOGIN_ORIGIN,
-          Referer: `${LOGIN_ORIGIN}/`,
-          'User-Agent': USER_AGENT,
-        },
+          Authorization: `Basic ${basicAuth}`,
+        }),
+        body: tokenBody.toString(),
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
