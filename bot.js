@@ -319,6 +319,7 @@ async function getSession() {
   }
   sessionCache = {
     sessionId: login.sessionId,
+    childSessionId: login.childSessionId || null,
     sessionExp: login.sessionExp,
     mdn: login.mdn || saved.mdn || '',
   };
@@ -510,7 +511,7 @@ async function handleLoginInput(chatId, text) {
     }
     const mdn = login.mdn || st.mdn;
     store.save({ mdn, refreshToken: login.refreshToken });
-    sessionCache = { sessionId: login.sessionId, sessionExp: login.sessionExp, mdn };
+    sessionCache = { sessionId: login.sessionId, childSessionId: login.childSessionId || null, sessionExp: login.sessionExp, mdn };
     st.step = null;
     st.mdn = null;
     await showMenu(chatId, `Login berhasil. Nomor terhubung: ${mdn}`);
@@ -1346,7 +1347,7 @@ async function handleKlaim(chatId) {
   if (!sess) return;
   await sendMessage(chatId, 'Mengecek klaim poin harian...');
   const [daily, summary] = await Promise.all([
-    sf.getDailyCheckIn(sess.sessionId),
+    sf.getDailyCheckIn(sess.sessionId, { mdn: sess.mdn, childSessionId: sess.childSessionId }),
     sf.getPointSummary(sess.sessionId).catch(() => null),
   ]);
   const lines = dailyLines(daily);
@@ -1370,7 +1371,7 @@ async function handleKlaimGo(chatId) {
     const sess = await ensureSession(chatId);
     if (!sess) return;
     await sendMessage(chatId, 'Mengklaim poin harian...');
-    const result = await sf.claimDailyCheckIn(sess.sessionId);
+    const result = await sf.claimDailyCheckIn(sess.sessionId, { mdn: sess.mdn, childSessionId: sess.childSessionId });
     const lines = [result.message];
     if (result.pointsRemaining !== null) lines.push(`SmartPoin sekarang: ${sf.pointsLabel(result.pointsRemaining)}`);
     await sendMessage(chatId, lines.join('\n'), {
