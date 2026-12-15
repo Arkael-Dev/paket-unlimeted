@@ -30,6 +30,7 @@ const { createAdminFeeHandler } = require('./adminfee');
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
+const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
 
 /* ---------------- konfigurasi ---------------- */
 
@@ -174,17 +175,41 @@ function sendMessage(chatId, text, extra = {}) {
   });
 }
 
-async function sendPhotoBuffer(chatId, buffer, caption, mime) {
+async function sendPhotoBuffer(chatId, buffer, caption, mime, extra = {}, filename) {
   const isSvg = mime && mime.includes('svg');
   const form = new FormData();
   form.append('chat_id', String(chatId));
   if (caption) form.append('caption', truncate(caption, 1000));
+  if (extra.reply_markup) {
+    form.append('reply_markup', JSON.stringify(extra.reply_markup));
+  }
   if (isSvg) {
-    form.append('document', new Blob([buffer], { type: 'image/svg+xml' }), 'qris.svg');
+    form.append('document', new Blob([buffer], { type: 'image/svg+xml' }), filename || 'qris.svg');
     return tgForm('sendDocument', form);
   }
-  form.append('photo', new Blob([buffer], { type: mime || 'image/png' }), 'qris.png');
+  const extension = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+  form.append(
+    'photo',
+    new Blob([buffer], { type: mime || 'image/png' }),
+    filename || `qris.${extension}`,
+  );
   return tgForm('sendPhoto', form);
+}
+
+let welcomeImageBuffer = null;
+
+async function sendWelcomePhoto(chatId, caption, extra = {}) {
+  if (!welcomeImageBuffer) {
+    welcomeImageBuffer = await fs.promises.readFile(WELCOME_IMAGE_PATH);
+  }
+  return sendPhotoBuffer(
+    chatId,
+    welcomeImageBuffer,
+    caption,
+    'image/jpeg',
+    extra,
+    'welcome.jpg',
+  );
 }
 
 async function sendQrPhoto(chatId, qrImage, caption) {
@@ -338,7 +363,7 @@ function backToMenuKeyboard() {
   return { inline_keyboard: [[{ text: 'Menu Utama', callback_data: 'menu' }]] };
 }
 
-async function showMenu(chatId, prefix) {
+async function showMenu(chatId, prefix, options = {}) {
   const saved = store.load();
   const lines = [];
   if (prefix) lines.push(prefix, '');
@@ -349,7 +374,17 @@ async function showMenu(chatId, prefix) {
       : 'Belum login. Tekan Login / Ganti Nomor untuk menghubungkan nomor Smartfren.',
   );
   lines.push('', 'Pilih menu di bawah ini:');
-  await sendMessage(chatId, lines.join('\n'), { reply_markup: mainMenuKeyboard() });
+  const text = lines.join('\n');
+  const extra = { reply_markup: mainMenuKeyboard() };
+  if (options.welcome) {
+    try {
+      await sendWelcomePhoto(chatId, text, extra);
+      return;
+    } catch (err) {
+      console.error(`Gagal mengirim gambar welcome: ${err.message}`);
+    }
+  }
+  await sendMessage(chatId, text, extra);
 }
 
 async function handleBantuan(chatId) {
@@ -1361,7 +1396,10 @@ async function handleMessage(msg) {
   const st = stateFor(chatId);
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
-    if (cmd === '/start' || cmd === '/menu') {
+    if (cmd === '/start') {
+      st.step = null;
+      await showMenu(chatId, null, { welcome: true });
+    } else if (cmd === '/menu') {
       st.step = null;
       await showMenu(chatId);
     } else if (cmd === '/batal') {
