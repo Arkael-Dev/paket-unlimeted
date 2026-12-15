@@ -11,6 +11,7 @@ const {
   createTelkomselProvider,
   createTelkomselSessionsStore,
   createTelkomselHandler,
+  _internals,
 } = require('../telkomsel');
 
 const OWNER = '111';
@@ -224,8 +225,8 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
 
-  // Token persis referensi: parameter di query, body kosong,
-  // tanpa Basic; authorize membawa amlbcookie + cookie sesi.
+  // Token: client authentication di body form, bukan query;
+  // authorize membawa amlbcookie + cookie sesi.
   const authorizeReq = requests[2];
   assert.equal(
     authorizeReq.init.headers.Cookie,
@@ -235,16 +236,24 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.equal(tokenReq.init.body, '');
+  assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.headers.Authorization, undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal(tokenReq.init.headers['Content-Length'], '0');
-  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
-  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
-  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
-  assert.ok(tokenUrl.searchParams.get('client_id').length > 0);
-  assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
+  assert.equal(tokenReq.init.headers['Content-Length'], undefined);
+  const tokenBody = new URLSearchParams(tokenReq.init.body);
+  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
+  assert.equal(tokenBody.get('code'), 'code-9');
+  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenBody.get('response_type'), 'code');
+  assert.ok(tokenBody.get('client_id').length > 0);
+  assert.ok(tokenBody.get('client_secret').length > 0);
+  // Secret mengandung @; di body mentah wajib ter-encode %40,
+  // bukan @ mentah, dan kunci terurut seperti url.Values.Encode.
+  assert.match(tokenReq.init.body, /client_secret=[^&]*%40[^&]*/);
+  assert.deepEqual(
+    [...tokenBody.keys()],
+    ['client_id', 'client_secret', 'code', 'grant_type', 'redirect_uri', 'response_type'],
+  );
   assert.equal(authorizeReq.init.headers.Origin, undefined);
   assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
@@ -335,4 +344,18 @@ test('routing bot: Telkomsel ke modul tes, Smartfren alur lama, menu owner saja'
   assert.match(bot, /isOwnerCtx\(ctx\)[\s\S]*?Telkomsel \(Tes\)/);
   assert.match(bot, /data\.startsWith\('ts:'\)[\s\S]*?telkomsel\.handleCallback/);
   assert.match(bot, /cmd === '\/telkomsel'/);
+});
+
+test('encodeOAuthParams seperti url.Values.Encode untuk secret berkarakter khusus', () => {
+  const encoded = _internals.encodeOAuthParams({
+    client_secret: 'contoh@rahasia+&=/~*',
+    client_id: 'id contoh',
+    code: 'kode/9',
+  });
+  assert.equal(
+    encoded,
+    'client_id=id+contoh&client_secret=contoh%40rahasia%2B%26%3D%2F~%2A&code=kode%2F9',
+  );
+  const parsed = new URLSearchParams(encoded);
+  assert.equal(parsed.get('client_secret'), 'contoh@rahasia+&=/~*');
 });

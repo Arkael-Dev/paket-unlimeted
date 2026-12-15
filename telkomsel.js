@@ -109,6 +109,29 @@ function cookieValue(setCookies, name) {
   return '';
 }
 
+/**
+ * Encode parameter OAuth seperti url.Values.Encode di Go: kunci
+ * diurutkan, spasi jadi +, dan karakter khusus (termasuk @ pada
+ * client_secret) di-percent-encode. URLSearchParams saja tidak
+ * mengurutkan kunci dan membiarkan * apa adanya.
+ */
+function encodeOAuthParams(params) {
+  return Object.keys(params)
+    .sort()
+    .map((key) => {
+      const encode = (value) =>
+        encodeURIComponent(String(value))
+          .replace(/%20/g, '+')
+          .replace(/\*/g, '%2A')
+          .replace(/!/g, '%21')
+          .replace(/'/g, '%27')
+          .replace(/\(/g, '%28')
+          .replace(/\)/g, '%29');
+      return `${encode(key)}=${encode(params[key])}`;
+    })
+    .join('&');
+}
+
 function safeServerDetail(source, sensitive = []) {
   let value = '';
   if (source && typeof source === 'object') {
@@ -292,7 +315,7 @@ function createTelkomselProvider(options = {}) {
       .filter(Boolean)
       .join('; ');
 
-    const authorizeParams = new URLSearchParams({
+    const authorizeParams = encodeOAuthParams({
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
@@ -353,12 +376,12 @@ function createTelkomselProvider(options = {}) {
       `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    // Persis referensi: parameter token di query string (urutan
-    // alfabetis seperti url.Values.Encode), body kosong, tanpa
-    // Authorization Basic. Versi query sebelumnya gagal saat
-    // authorize belum membawa amlbcookie+header penuh; kombinasi
-    // authorize persis + token persis ini belum pernah dites live.
-    const tokenParams = new URLSearchParams({
+    // Client authentication di body form (client_secret_post),
+    // bukan query string: query terbukti ditolak invalid_client
+    // walau encoding-nya benar (@ ter-encode %40, sama seperti
+    // url.Values.Encode). Parameter dan encoding dipertahankan
+    // persis, hanya lokasinya yang pindah dari query ke body.
+    const tokenBody = encodeOAuthParams({
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
       code,
@@ -367,14 +390,13 @@ function createTelkomselProvider(options = {}) {
       response_type: 'code',
     });
     const token = await rawRequest(
-      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
         headers: browserHeaders({
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': '0',
         }),
-        body: '',
+        body: tokenBody,
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
@@ -1286,5 +1308,5 @@ module.exports = {
   createTelkomselSessionsStore,
   createTelkomselHandler,
   TelkomselError,
-  _internals: { encryptPayload, authHeaderValues, evpBytesToKey, parsePrice, stripHtml },
+  _internals: { encryptPayload, authHeaderValues, evpBytesToKey, parsePrice, stripHtml, encodeOAuthParams },
 };
