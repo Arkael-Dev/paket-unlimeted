@@ -36,6 +36,11 @@ const USER_AGENT =
 
 // Identitas klien web MyTelkomsel; wajib ada supaya alur OAuth web
 // diterima server. Nilainya tidak pernah ditampilkan ke pengguna/log.
+// Bukti live 16 Des 06:49: AM-CLIENTID PKCE sejak minta OTP ditolak
+// HTTP 400 errorCode 4001, sedangkan client lama selalu lolos minta
+// dan submit OTP. Jadi authenticate memakai client lama, authorize
+// dan access_token tetap PKCE.
+const CLIENT_ID = 'e7126474617aa39eb9e484233c9b0649';
 const PKCE_CLIENT_ID = '5422828a840345fb84d2e92e29d64425';
 const PAYLOAD_PASSWORD = 'production';
 
@@ -307,7 +312,7 @@ function createTelkomselProvider(options = {}) {
       headers: browserHeaders({
         'Content-Type': 'application/json',
         'Am-Phonenumber': `+${normalized}`,
-        'Am-Clientid': PKCE_CLIENT_ID,
+        'Am-Clientid': CLIENT_ID,
         'Am-Send': 'otp',
       }),
       body: '',
@@ -364,7 +369,7 @@ function createTelkomselProvider(options = {}) {
     };
     const headers = browserHeaders({
       'Content-Type': 'application/json',
-      'Am-Clientid': PKCE_CLIENT_ID,
+      'Am-Clientid': CLIENT_ID,
     });
     if (pending.cookie) headers.Cookie = pending.cookie;
     const res = await rawRequest(authenticateUrl, {

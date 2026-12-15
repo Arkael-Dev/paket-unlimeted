@@ -229,18 +229,19 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
     pending.codeChallenge,
     crypto.createHash('sha256').update(pending.codeVerifier, 'utf8').digest('base64url'),
   );
-  const pkceClientId = requests[0].init.headers['Am-Clientid'];
-  assert.ok(pkceClientId.length > 0);
+  const otpClientId = requests[0].init.headers['Am-Clientid'];
+  assert.ok(otpClientId.length > 0);
 
   const session = await provider.submitOtp(pending, '123456');
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
   assert.equal('codeVerifier' in session, false);
 
-  // Submit OTP memakai client PKCE yang sama dan callback ketiga
-  // TextOutputCallback otp_status INITIAL OTP.
+  // Minta dan submit OTP memakai AM-CLIENTID client lama (bukti
+  // live: client PKCE di tahap ini ditolak errorCode 4001), plus
+  // callback ketiga TextOutputCallback otp_status INITIAL OTP.
   const submitReq = requests[1];
-  assert.equal(submitReq.init.headers['Am-Clientid'], pkceClientId);
+  assert.equal(submitReq.init.headers['Am-Clientid'], otpClientId);
   const submitBody = JSON.parse(submitReq.init.body);
   assert.equal(submitBody.callbacks.length, 3);
   assert.deepEqual(submitBody.callbacks[2], {
@@ -262,7 +263,9 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
     'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
   );
   const authorizeUrl = new URL(authorizeReq.url);
-  assert.equal(authorizeUrl.searchParams.get('client_id'), pkceClientId);
+  const pkceClientId = authorizeUrl.searchParams.get('client_id');
+  assert.ok(pkceClientId.length > 0);
+  assert.notEqual(pkceClientId, otpClientId);
   assert.equal(authorizeUrl.searchParams.get('code_challenge'), pending.codeChallenge);
   assert.equal(authorizeUrl.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(authorizeUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
