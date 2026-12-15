@@ -421,3 +421,40 @@ test('detail error server menyensor verifier dan challenge PKCE', () => {
   assert.match(detail, /pesan: Bad Request/);
   assert.doesNotMatch(detail, /verifier-rahasia-9|challenge-rahasia-9/);
 });
+
+test('detail server selalu tampil atau detail kosong', () => {
+  assert.match(
+    _internals.safeServerDetail({ code: 400, message: 'Bad Request', detail: 'penyebab server' }),
+    /kode: 400; pesan: Bad Request; detail: penyebab server/,
+  );
+  for (const detail of ['', null, {}, []]) {
+    assert.match(
+      _internals.safeServerDetail({ code: 400, message: 'Bad Request', detail }),
+      /detail: kosong/,
+    );
+  }
+  assert.match(
+    _internals.safeServerDetail({
+      code: 400,
+      message: 'Bad Request',
+      detail: { description: 'penjelasan server', cause: 'sebab server' },
+    }),
+    /detail: description: penjelasan server; cause: sebab server/,
+  );
+  assert.match(
+    _internals.safeServerDetail({
+      code: 400,
+      message: 'Bad Request',
+      detail: { traceId: 'tidak-ditampilkan' },
+    }),
+    /detail: field traceId/,
+  );
+  assert.doesNotMatch(
+    _internals.safeServerDetail({
+      code: 400,
+      message: 'Bad Request',
+      detail: 'code_verifier=verifier-rahasia-9',
+    }),
+    /verifier-rahasia-9/,
+  );
+});

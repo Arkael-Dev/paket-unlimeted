@@ -164,6 +164,10 @@ function serverDetailValue(value, depth = 0) {
       ['pesan', value.message],
       ['detail', value.detail],
       ['reason', value.reason],
+      ['error_code', value.error_code],
+      ['errorCode', value.errorCode],
+      ['description', value.description],
+      ['cause', value.cause],
     ]
       .map(([label, item]) => {
         const text = serverDetailValue(item, depth + 1);
@@ -179,6 +183,21 @@ function safeServerDetail(source, sensitive = []) {
   let value = '';
   if (source && typeof source === 'object') {
     value = serverDetailValue(source);
+    // Field detail dari server wajib selalu terlihat: nilainya
+    // sesudah sanitasi di bawah, atau "kosong" bila memang kosong /
+    // tidak ada field diagnostik yang dikenal di dalamnya.
+    if (!Array.isArray(source) && Object.prototype.hasOwnProperty.call(source, 'detail')) {
+      if (!/(^|; )detail:/.test(value)) {
+        let detailText = serverDetailValue(source.detail);
+        if (!detailText && source.detail && typeof source.detail === 'object') {
+          const keys = Object.keys(source.detail)
+            .filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+            .slice(0, 8);
+          if (keys.length) detailText = `field ${keys.join(',')}`;
+        }
+        value = [value, `detail: ${detailText || 'kosong'}`].filter(Boolean).join('; ');
+      }
+    }
   } else if (source) {
     value = String(source);
   }
