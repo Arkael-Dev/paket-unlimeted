@@ -241,20 +241,30 @@ function createTelkomselProvider(options = {}) {
     if (res.status !== 200 || !res.json || !res.json.tokenId) {
       throw new TelkomselError('Kode OTP ditolak server Telkomsel.', 'OTP_REJECTED');
     }
-    let sessionCookie = cookieValue(res.setCookies, 'iPlanetDirectoryPro');
-    if (!sessionCookie) sessionCookie = `iPlanetDirectoryPro=${res.json.tokenId}`;
+    // OTP sudah terpakai sejak titik ini. Authorize hanya memakai
+    // cookie sesi dari tokenId, tanpa cookie load-balancer amlbcookie:
+    // mencampur keduanya membuat kode otorisasi ditolak saat ditukar
+    // token (HTTP 400) pada tes live 16 Des 2026.
+    const sessionCookie = `iPlanetDirectoryPro=${res.json.tokenId}`;
 
     const authorizeParams = new URLSearchParams({
       client_id: CLIENT_ID,
-      nonce: 'true',
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
+      nonce: 'true',
       scope: 'profile openid phone identifier',
     });
-    const cookies = [pending.cookie, sessionCookie].filter(Boolean).join('; ');
     const authorize = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/authorize?${authorizeParams}`,
-      { method: 'GET', headers: browserHeaders(cookies ? { Cookie: cookies } : {}) },
+      {
+        method: 'GET',
+        headers: {
+          Origin: LOGIN_ORIGIN,
+          Referer: `${LOGIN_ORIGIN}/`,
+          'User-Agent': USER_AGENT,
+          Cookie: sessionCookie,
+        },
+      },
     );
     let code = '';
     if (authorize.location) {
@@ -264,26 +274,45 @@ function createTelkomselProvider(options = {}) {
         code = '';
       }
     }
-    if (!code) throw new TelkomselError('Login gagal: kode otorisasi tidak diterima.');
+    if (!code) {
+      throw new TelkomselError(
+        'Login gagal: kode otorisasi tidak diterima.',
+        'OTP_CONSUMED',
+      );
+    }
 
+    // Parameter token wajib di query string untuk CIAM ini, body kosong
+    // tanpa body sama sekali, header secukupnya seperti klien web.
     const tokenParams = new URLSearchParams({
+      grant_type: 'authorization_code',
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
-      code,
-      grant_type: 'authorization_code',
       redirect_uri: REDIRECT_URI,
+      code,
       response_type: 'code',
     });
     const token = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
       {
         method: 'POST',
-        headers: browserHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
-        body: '',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          Origin: LOGIN_ORIGIN,
+          Referer: `${LOGIN_ORIGIN}/`,
+          'User-Agent': USER_AGENT,
+        },
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
-      throw new TelkomselError(`Login gagal saat mengambil token (HTTP ${token.status}).`);
+      const detail =
+        token.json && (token.json.error_description || token.json.error)
+          ? `: ${String(token.json.error_description || token.json.error).slice(0, 120)}`
+          : '';
+      throw new TelkomselError(
+        `Login gagal saat mengambil token (HTTP ${token.status})${detail}.`,
+        'OTP_CONSUMED',
+      );
     }
     const headerValues = authHeaderValues(token.json.access_token, token.json.id_token || '');
     return {
@@ -783,6 +812,17 @@ function createTelkomselHandler(deps) {
     try {
       session = await provider.submitOtp(st.pendingLogin, otp);
     } catch (err) {
+      // OTP benar tetapi gagal sesudahnya (authorize/token): kode itu
+      // sudah terpakai, jangan suruh kirim ulang kode yang sama.
+      if (err.code === 'OTP_CONSUMED') {
+        reset(ctx.userId);
+        await sendMessage(
+          ctx.chatId,
+          `${err.message}\nKode OTP tadi sudah terpakai, jangan dikirim ulang. Login lagi untuk minta OTP baru.`,
+        );
+        await showMenu(ctx);
+        return;
+      }
       st.otpAttempts += 1;
       if (st.otpAttempts >= MAX_OTP_ATTEMPTS || err.code === 'OTP_EXPIRED') {
         reset(ctx.userId);

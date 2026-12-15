@@ -224,6 +224,26 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
 
+  // Regresi HTTP 400 token (tes live 16 Des 2026): authorize hanya
+  // cookie sesi tokenId tanpa amlbcookie, token POST tanpa body dengan
+  // parameter di query string dan header secukupnya.
+  const authorizeReq = requests[2];
+  assert.equal(authorizeReq.init.headers.Cookie, 'iPlanetDirectoryPro=tok-9');
+  assert.equal('Sec-Fetch-Site' in authorizeReq.init.headers, false);
+  const tokenReq = requests[3];
+  const tokenUrl = new URL(tokenReq.url);
+  assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
+  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
+  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
+  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
+  assert.ok(tokenUrl.searchParams.get('client_id'));
+  assert.ok(tokenUrl.searchParams.get('client_secret'));
+  assert.equal(tokenReq.init.method, 'POST');
+  assert.equal('body' in tokenReq.init, false);
+  assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
+  assert.equal('Sec-Fetch-Site' in tokenReq.init.headers, false);
+
   const result = await provider.buyWithPulsa(session, 'offer-9');
   assert.equal(result.orderId, 'ORD9');
   const buyBody = JSON.parse(requests.at(-1).init.body);
@@ -231,6 +251,31 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(buyBody.paymentMethod, 'AIRTIME');
   assert.equal(buyBody.msisdninitiator, '6281234567890');
   assert.equal('to' in buyBody || 'destination' in buyBody, false);
+});
+
+test('OTP benar tapi token gagal: tidak disuruh kirim ulang kode yang sama', async () => {
+  const err = new Error('Login gagal saat mengambil token (HTTP 400).');
+  err.code = 'OTP_CONSUMED';
+  const { handler, sent, calls } = stubHandler({
+    async submitOtp() {
+      calls.submitOtp += 1;
+      throw err;
+    },
+  });
+  await handler.promptOperatorConfirm({ chatId: 999, userId: OWNER }, '081234567890');
+  await handler.handleCallback(cb(OWNER, 'ts:loginok'));
+  await handler.handleMessage({
+    from: { id: OWNER }, chat: { id: 999, type: 'private' }, text: '123456',
+  });
+  const text = sent.map((m) => m.text).join('\n');
+  assert.match(text, /sudah terpakai, jangan dikirim ulang/);
+  assert.match(text, /minta OTP baru/);
+  assert.doesNotMatch(text, /Coba kirim lagi kode yang benar/);
+  // State login dibersihkan: kode yang sama tidak diproses lagi.
+  await handler.handleMessage({
+    from: { id: OWNER }, chat: { id: 999, type: 'private' }, text: '123456',
+  });
+  assert.equal(calls.submitOtp, 1);
 });
 
 test('routing bot: Telkomsel ke modul tes, Smartfren alur lama, menu owner saja', () => {
