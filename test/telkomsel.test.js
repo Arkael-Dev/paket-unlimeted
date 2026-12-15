@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const { detectOperator, normalizePhone } = require('../operator');
 const {
@@ -221,42 +222,78 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const provider = createTelkomselProvider({ fetch: fetchStub });
   const pending = await provider.requestOtp('081234567890');
   assert.equal(requests[0].init.headers['Am-Phonenumber'], '+6281234567890');
+  // PKCE: verifier acak hanya di pending state memori, challenge
+  // adalah SHA-256 base64url dari verifier itu.
+  assert.match(pending.codeVerifier, /^[A-Za-z0-9_-]{67}$/);
+  assert.equal(
+    pending.codeChallenge,
+    crypto.createHash('sha256').update(pending.codeVerifier, 'utf8').digest('base64url'),
+  );
+  const pkceClientId = requests[0].init.headers['Am-Clientid'];
+  assert.ok(pkceClientId.length > 0);
+
   const session = await provider.submitOtp(pending, '123456');
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
+  assert.equal('codeVerifier' in session, false);
 
-  // Token: client authentication di body form, bukan query;
-  // authorize membawa amlbcookie + cookie sesi.
+  // Submit OTP memakai client PKCE yang sama dan callback ketiga
+  // TextOutputCallback otp_status INITIAL OTP.
+  const submitReq = requests[1];
+  assert.equal(submitReq.init.headers['Am-Clientid'], pkceClientId);
+  const submitBody = JSON.parse(submitReq.init.body);
+  assert.equal(submitBody.callbacks.length, 3);
+  assert.deepEqual(submitBody.callbacks[2], {
+    type: 'TextOutputCallback',
+    output: [
+      {
+        name: 'message',
+        value: '{"transaction_id":"","message_id":"","otp_status":"INITIAL OTP"}',
+      },
+      { name: 'messageType', value: '0' },
+    ],
+  });
+
+  // Authorize: client PKCE + code_challenge S256 selain parameter
+  // lama, membawa amlbcookie + cookie sesi.
   const authorizeReq = requests[2];
   assert.equal(
     authorizeReq.init.headers.Cookie,
     'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
   );
+  const authorizeUrl = new URL(authorizeReq.url);
+  assert.equal(authorizeUrl.searchParams.get('client_id'), pkceClientId);
+  assert.equal(authorizeUrl.searchParams.get('code_challenge'), pending.codeChallenge);
+  assert.equal(authorizeUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(authorizeUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(authorizeUrl.searchParams.get('response_type'), 'code');
+  assert.equal(authorizeUrl.searchParams.get('nonce'), 'true');
+  assert.equal(authorizeUrl.searchParams.get('scope'), 'profile openid phone identifier');
+  assert.equal(authorizeReq.init.headers.Origin, undefined);
+  assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
+
+  // Token PKCE: parameter di query string, body kosong, tanpa
+  // client_secret, verifier sama dengan pending state.
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.equal(tokenUrl.search, '');
+  assert.equal(tokenReq.init.body, '');
   assert.equal(tokenReq.init.headers.Authorization, undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal(tokenReq.init.headers['Content-Length'], undefined);
-  const tokenBody = new URLSearchParams(tokenReq.init.body);
-  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
-  assert.equal(tokenBody.get('code'), 'code-9');
-  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenBody.get('response_type'), 'code');
-  assert.ok(tokenBody.get('client_id').length > 0);
-  assert.ok(tokenBody.get('client_secret').length > 0);
-  // Secret mengandung @; di body mentah wajib ter-encode %40,
-  // bukan @ mentah, dan kunci terurut seperti url.Values.Encode.
-  assert.match(tokenReq.init.body, /client_secret=[^&]*%40[^&]*/);
-  assert.deepEqual(
-    [...tokenBody.keys()],
-    ['client_id', 'client_secret', 'code', 'grant_type', 'redirect_uri', 'response_type'],
-  );
-  assert.equal(authorizeReq.init.headers.Origin, undefined);
-  assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
+  assert.equal(tokenReq.init.headers['Content-Length'], '0');
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
+  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
+  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenUrl.searchParams.get('client_id'), pkceClientId);
+  assert.equal(tokenUrl.searchParams.get('code_verifier'), pending.codeVerifier);
+  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
+  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
+  assert.equal(tokenUrl.searchParams.has('client_secret'), false);
+  assert.deepEqual(
+    [...tokenUrl.searchParams.keys()],
+    ['client_id', 'code', 'code_verifier', 'grant_type', 'redirect_uri', 'response_type'],
+  );
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
   assert.equal(result.orderId, 'ORD9');
@@ -368,4 +405,19 @@ test('encodeOAuthParams seperti url.Values.Encode untuk secret berkarakter khusu
   );
   const parsed = new URLSearchParams(encoded);
   assert.equal(parsed.get('client_secret'), 'contoh@rahasia+&=/~*');
+});
+
+
+test('detail error server menyensor verifier dan challenge PKCE', () => {
+  const detail = _internals.safeServerDetail(
+    {
+      code: 'TOKEN_DITOLAK',
+      message: 'Bad Request',
+      detail: 'code_verifier=verifier-rahasia-9 code_challenge=challenge-rahasia-9',
+    },
+    ['verifier-rahasia-9', 'challenge-rahasia-9'],
+  );
+  assert.match(detail, /kode: TOKEN_DITOLAK/);
+  assert.match(detail, /pesan: Bad Request/);
+  assert.doesNotMatch(detail, /verifier-rahasia-9|challenge-rahasia-9/);
 });
