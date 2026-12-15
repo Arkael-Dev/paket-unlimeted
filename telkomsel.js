@@ -132,10 +132,15 @@ function safeServerDetail(source, sensitive = []) {
   return value.slice(0, 180);
 }
 
-function stageError(stage, status, source, sensitive, code) {
+function stageError(stage, status, source, sensitive, code, diag = '') {
   const detail = safeServerDetail(source, sensitive);
+  const fields =
+    source && typeof source === 'object' && !Array.isArray(source)
+      ? Object.keys(source).filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).slice(0, 8)
+      : [];
+  const parts = [detail, fields.length ? `field server: ${fields.join(',')}` : '', diag].filter(Boolean);
   return new TelkomselError(
-    `Login gagal di tahap ${stage} (HTTP ${status})${detail ? `: ${detail}` : ''}.`,
+    `Login gagal di tahap ${stage} (HTTP ${status})${parts.length ? `: ${parts.join('; ')}` : ''}.`,
     code,
   );
 }
@@ -333,31 +338,43 @@ function createTelkomselProvider(options = {}) {
       );
     }
 
-    // Tes live 16 Des 2026: client_secret di query string ditolak
-    // "Client authentication failed" (HTTP 400). Client authentication
-    // dikirim cara standar OAuth2: Authorization Basic
-    // base64(client_id:client_secret) + parameter grant di body form.
-    // client_id tidak diulang di body supaya hanya ada satu metode
-    // client authentication, dan response_type=code mengikuti referensi.
-    // Secret tidak lagi ditaruh di URL.
-    const tokenBody = new URLSearchParams({
+    // Diagnostik aman (tanpa nilai sensitif) untuk tes live berikut.
+    let locationPath = '';
+    let locationKeys = [];
+    try {
+      const loc = new URL(authorize.location);
+      locationPath = loc.pathname;
+      locationKeys = [...loc.searchParams.keys()].filter((k) => /^[A-Za-z_]+$/.test(k));
+    } catch { locationPath = ''; }
+    const diag =
+      `diag: authorize HTTP ${authorize.status}, code ada panjang ${code.length}, ` +
+      `cookie amlb ${pending.cookie ? 'ada' : 'tidak'}, ` +
+      `cookie sesi ${cookieValue(res.setCookies, 'iPlanetDirectoryPro') ? 'dari server' : 'dari tokenId'}, ` +
+      `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
+      `query callback: ${locationKeys.join(',') || '-'}`;
+
+    // Persis referensi: parameter token di query string (urutan
+    // alfabetis seperti url.Values.Encode), body kosong, tanpa
+    // Authorization Basic. Versi query sebelumnya gagal saat
+    // authorize belum membawa amlbcookie+header penuh; kombinasi
+    // authorize persis + token persis ini belum pernah dites live.
+    const tokenParams = new URLSearchParams({
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+      code,
       grant_type: 'authorization_code',
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
-      code,
     });
-    const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`, 'utf8').toString(
-      'base64',
-    );
     const token = await rawRequest(
-      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
       {
         method: 'POST',
         headers: browserHeaders({
           'Content-Type': 'application/x-www-form-urlencoded',
-          Authorization: `Basic ${basicAuth}`,
+          'Content-Length': '0',
         }),
-        body: tokenBody.toString(),
+        body: '',
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
@@ -365,8 +382,9 @@ function createTelkomselProvider(options = {}) {
         'ambil token',
         token.status,
         token.json || token.text,
-        [otp, pending.authId, res.json.tokenId, code, basicAuth, pending.phone],
+        [otp, pending.authId, res.json.tokenId, code, pending.phone],
         'OTP_CONSUMED',
+        diag,
       );
     }
     const headerValues = authHeaderValues(token.json.access_token, token.json.id_token || '');

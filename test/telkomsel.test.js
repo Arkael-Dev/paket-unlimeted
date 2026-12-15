@@ -224,9 +224,8 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
 
-  // Regresi "Client authentication failed" (tes live 16 Des 2026):
-  // authorize membawa amlbcookie + cookie sesi, client authentication
-  // token lewat Authorization Basic + body form, secret tidak di URL.
+  // Token persis referensi: parameter di query, body kosong,
+  // tanpa Basic; authorize membawa amlbcookie + cookie sesi.
   const authorizeReq = requests[2];
   assert.equal(
     authorizeReq.init.headers.Cookie,
@@ -235,25 +234,20 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
-  assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
+  assert.equal(tokenReq.init.body, '');
+  assert.equal(tokenReq.init.headers.Authorization, undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  const tokenBody = new URLSearchParams(tokenReq.init.body);
-  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
-  assert.equal(tokenBody.get('code'), 'code-9');
-  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenBody.has('client_id'), false);
-  assert.equal(tokenBody.has('client_secret'), false);
-  assert.equal(tokenBody.get('response_type'), 'code');
+  assert.equal(tokenReq.init.headers['Content-Length'], '0');
+  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
+  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
+  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
+  assert.ok(tokenUrl.searchParams.get('client_id').length > 0);
+  assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
   assert.equal(authorizeReq.init.headers.Origin, undefined);
   assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
-  const basic = tokenReq.init.headers.Authorization;
-  assert.match(basic, /^Basic [A-Za-z0-9+/]+={0,2}$/);
-  const decoded = Buffer.from(basic.slice('Basic '.length), 'base64').toString('utf8');
-  const [basicClientId, ...basicSecretParts] = decoded.split(':');
-  assert.ok(basicClientId.length > 0);
-  assert.ok(basicSecretParts.join(':').length > 0);
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
   assert.equal(result.orderId, 'ORD9');
@@ -299,6 +293,9 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /tahap ambil token \(HTTP 400\)/);
       assert.match(err.message, /Client authentication failed/);
       assert.match(err.message, /Bad Request/);
+      assert.match(err.message, /field server: code,reason,message/);
+      assert.match(err.message, /authorize HTTP 302, code ada panjang 13/);
+      assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
       assert.doesNotMatch(err.message, /code-secret-9|token-secret-9|rahasia-9|123456|auth-secret-9/);
       return true;
     },
