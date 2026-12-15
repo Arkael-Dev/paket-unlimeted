@@ -242,13 +242,17 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(tokenBody.get('grant_type'), 'authorization_code');
   assert.equal(tokenBody.get('code'), 'code-9');
   assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.ok(tokenBody.get('client_id'));
+  assert.equal(tokenBody.has('client_id'), false);
   assert.equal(tokenBody.has('client_secret'), false);
+  assert.equal(tokenBody.get('response_type'), 'code');
+  assert.equal(authorizeReq.init.headers.Origin, undefined);
+  assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
+  assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
   const basic = tokenReq.init.headers.Authorization;
   assert.match(basic, /^Basic [A-Za-z0-9+/]+={0,2}$/);
   const decoded = Buffer.from(basic.slice('Basic '.length), 'base64').toString('utf8');
   const [basicClientId, ...basicSecretParts] = decoded.split(':');
-  assert.equal(basicClientId, tokenBody.get('client_id'));
+  assert.ok(basicClientId.length > 0);
   assert.ok(basicSecretParts.join(':').length > 0);
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
@@ -258,6 +262,47 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(buyBody.paymentMethod, 'AIRTIME');
   assert.equal(buyBody.msisdninitiator, '6281234567890');
   assert.equal('to' in buyBody || 'destination' in buyBody, false);
+});
+
+test('provider: error token menampilkan tahap dan detail server yang dibersihkan', async () => {
+  const responses = [
+    { status: 200, json: { authId: 'auth-secret-9' }, cookies: ['amlbcookie=abc; Path=/'] },
+    { status: 200, json: { tokenId: 'token-secret-9' }, cookies: [] },
+    { status: 302, json: null, location: 'https://my.telkomsel.com/web/callback?code=code-secret-9' },
+    {
+      status: 400,
+      json: {
+        code: 400,
+        reason: 'Bad Request',
+        message: 'Client authentication failed code=code-secret-9 Bearer token-secret-9 client_secret=rahasia-9',
+      },
+    },
+  ];
+  const provider = createTelkomselProvider({
+    fetch: async () => {
+      const next = responses.shift();
+      return {
+        status: next.status,
+        text: async () => (next.json ? JSON.stringify(next.json) : ''),
+        headers: {
+          get: (name) => (name === 'location' ? next.location || '' : ''),
+          getSetCookie: () => next.cookies || [],
+        },
+      };
+    },
+  });
+  const pending = await provider.requestOtp('081234567890');
+  await assert.rejects(
+    () => provider.submitOtp(pending, '123456'),
+    (err) => {
+      assert.equal(err.code, 'OTP_CONSUMED');
+      assert.match(err.message, /tahap ambil token \(HTTP 400\)/);
+      assert.match(err.message, /Client authentication failed/);
+      assert.match(err.message, /Bad Request/);
+      assert.doesNotMatch(err.message, /code-secret-9|token-secret-9|rahasia-9|123456|auth-secret-9/);
+      return true;
+    },
+  );
 });
 
 test('OTP benar tapi token gagal: tidak disuruh kirim ulang kode yang sama', async () => {

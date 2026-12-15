@@ -109,6 +109,37 @@ function cookieValue(setCookies, name) {
   return '';
 }
 
+function safeServerDetail(source, sensitive = []) {
+  let value = '';
+  if (source && typeof source === 'object') {
+    value = [source.error, source.error_description, source.message, source.reason]
+      .filter((item) => item !== undefined && item !== null && String(item).trim())
+      .map((item) => String(item).trim())
+      .filter((item, index, all) => all.indexOf(item) === index)
+      .join(': ');
+  } else if (source) {
+    value = String(source);
+  }
+  value = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const secret of [CLIENT_SECRET, ...sensitive]) {
+    const needle = String(secret || '');
+    if (needle) value = value.split(needle).join('[dirahasiakan]');
+  }
+  value = value
+    .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [dirahasiakan]')
+    .replace(/\b(client_secret|access_token|id_token|tokenId|authId|code|otp)=([^&\s]+)/gi, '$1=[dirahasiakan]')
+    .replace(/\b(client_secret|access_token|id_token|tokenId|authId|code|otp)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[dirahasiakan]');
+  return value.slice(0, 180);
+}
+
+function stageError(stage, status, source, sensitive, code) {
+  const detail = safeServerDetail(source, sensitive);
+  return new TelkomselError(
+    `Login gagal di tahap ${stage} (HTTP ${status})${detail ? `: ${detail}` : ''}.`,
+    code,
+  );
+}
+
 class TelkomselError extends Error {
   constructor(message, code) {
     super(message);
@@ -149,6 +180,7 @@ function createTelkomselProvider(options = {}) {
       json,
       location: res.headers && res.headers.get ? res.headers.get('location') || '' : '',
       setCookies,
+      text,
     };
   }
 
@@ -166,6 +198,7 @@ function createTelkomselProvider(options = {}) {
       'Sec-Fetch-Site': 'same-site',
       'Sec-Fetch-Mode': 'cors',
       'Sec-Fetch-Dest': 'empty',
+      Priority: 'u=1, i',
       ...extra,
     };
   }
@@ -189,9 +222,7 @@ function createTelkomselProvider(options = {}) {
       body: '',
     });
     if (res.status !== 200 || !res.json || !res.json.authId) {
-      throw new TelkomselError(
-        `Permintaan OTP ditolak server Telkomsel (HTTP ${res.status}).`,
-      );
+      throw stageError('minta OTP', res.status, res.json || res.text, [normalized]);
     }
     return {
       phone: normalized,
@@ -239,7 +270,11 @@ function createTelkomselProvider(options = {}) {
       body: JSON.stringify(body),
     });
     if (res.status !== 200 || !res.json || !res.json.tokenId) {
-      throw new TelkomselError('Kode OTP ditolak server Telkomsel.', 'OTP_REJECTED');
+      const detail = safeServerDetail(res.json || res.text, [otp, pending.authId, pending.phone]);
+      throw new TelkomselError(
+        `Kode OTP ditolak server Telkomsel di tahap submit OTP (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`,
+        'OTP_REJECTED',
+      );
     }
     // OTP sudah terpakai sejak titik ini. Authorize memakai cookie
     // load-balancer amlbcookie + cookie sesi tokenId, persis alur
@@ -259,11 +294,15 @@ function createTelkomselProvider(options = {}) {
       nonce: 'true',
       scope: 'profile openid phone identifier',
     });
+    const authorizeHeaders = browserHeaders({ Cookie: sessionCookie });
+    // Referensi auth tidak mengirim Origin pada authorize; header itu
+    // hanya ada pada authenticate dan access_token.
+    delete authorizeHeaders.Origin;
     const authorize = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/authorize?${authorizeParams}`,
       {
         method: 'GET',
-        headers: browserHeaders({ Cookie: sessionCookie }),
+        headers: authorizeHeaders,
       },
     );
     let code = '';
@@ -275,8 +314,21 @@ function createTelkomselProvider(options = {}) {
       }
     }
     if (!code) {
-      throw new TelkomselError(
-        'Login gagal: kode otorisasi tidak diterima.',
+      let locationError = null;
+      try {
+        const params = new URL(authorize.location).searchParams;
+        locationError = {
+          error: params.get('error'),
+          error_description: params.get('error_description'),
+        };
+      } catch {
+        locationError = null;
+      }
+      throw stageError(
+        'authorize',
+        authorize.status,
+        authorize.json || locationError || authorize.text,
+        [otp, pending.authId, res.json.tokenId, pending.phone],
         'OTP_CONSUMED',
       );
     }
@@ -285,11 +337,13 @@ function createTelkomselProvider(options = {}) {
     // "Client authentication failed" (HTTP 400). Client authentication
     // dikirim cara standar OAuth2: Authorization Basic
     // base64(client_id:client_secret) + parameter grant di body form.
+    // client_id tidak diulang di body supaya hanya ada satu metode
+    // client authentication, dan response_type=code mengikuti referensi.
     // Secret tidak lagi ditaruh di URL.
     const tokenBody = new URLSearchParams({
       grant_type: 'authorization_code',
-      client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,
+      response_type: 'code',
       code,
     });
     const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`, 'utf8').toString(
@@ -307,12 +361,11 @@ function createTelkomselProvider(options = {}) {
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
-      const detail =
-        token.json && (token.json.error_description || token.json.error)
-          ? `: ${String(token.json.error_description || token.json.error).slice(0, 120)}`
-          : '';
-      throw new TelkomselError(
-        `Login gagal saat mengambil token (HTTP ${token.status})${detail}.`,
+      throw stageError(
+        'ambil token',
+        token.status,
+        token.json || token.text,
+        [otp, pending.authId, res.json.tokenId, code, basicAuth, pending.phone],
         'OTP_CONSUMED',
       );
     }
