@@ -192,28 +192,23 @@ function parseLogin(json, fallbackMdn) {
     pickString(data, 'session_id') ||
     pickString(data, 'session');
   const mdn = pickString(result, 'mdn') || pickString(data, 'mdn') || fallbackMdn || '';
-  // Respons login bisa membawa sesi per-nomor di child[] yang berbeda dari
-  // session_id utama. Endpoint lain jalan dengan sesi utama, tetapi
-  // treasurehunt menolaknya "salah format" sesudah validasi sesi lolos,
-  // jadi sesi child disimpan untuk dicoba khusus di klaim harian.
-  let childSessionId = null;
-  const children = pickArray(pick(data, 'result') ?? data, 'child');
-  for (const childRaw of children) {
-    const child = asRecord(childRaw);
-    const childMdn = pickString(child, 'mdn');
-    if (!childMdn || !mdn || normalizeMdn(childMdn) === normalizeMdn(mdn)) {
-      childSessionId = pickString(child, 'session_id') || pickString(child, 'sessionId') || null;
-      if (childSessionId) break;
+  if (!sessionId) {
+    const children = pickArray(pick(data, 'result') ?? data, 'child');
+    for (const childRaw of children) {
+      const child = asRecord(childRaw);
+      const childMdn = pickString(child, 'mdn');
+      if (!childMdn || !mdn || normalizeMdn(childMdn) === normalizeMdn(mdn)) {
+        sessionId = pickString(child, 'session_id');
+        if (sessionId) break;
+      }
     }
   }
-  if (!sessionId) sessionId = childSessionId;
   if (!sessionId) throw new Error('Server login tidak mengirim session.');
   return {
     mdn,
     email: pickString(result, 'email') || pickString(data, 'email') || null,
     refreshToken,
     sessionId,
-    childSessionId: childSessionId && childSessionId !== sessionId ? childSessionId : null,
     sessionExp: decodeJwtExp(sessionId) ?? Math.floor(Date.now() / 1000) + 25 * 60,
   };
 }
@@ -950,65 +945,38 @@ function normalizeDaily(root) {
   };
 }
 
-// Persis referensi smatpren daily.ts: SATU request, header perangkat +
-// Authorization Bearer <session> + sessionId <session> + Accept-Language,
-// tanpa body. Varian semprot sebelumnya (child/web/token SmartPoin/dll)
-// bukan dari referensi: varian terakhir menimpa pesan error asli jadi
-// "Session is invalid" palsu dan mengirim kredensial yang salah ke
-// treasurehunt. Satu-satunya pengecualian: bila upstream benar-benar
-// menolak sesi (invalid/expired) dan refresh token tersedia, refresh
-// sekali lalu ulangi request yang sama persis dengan sesi baru. Ini
-// menutup celah exp: sessionExp dari JWT/fallback +25 menit bisa bilang
-// sesi masih segar padahal server sudah mematikannya, dan loadUser
-// referensi hanya refresh berdasarkan exp itu.
-async function dailyRequest(session, method, opts = {}) {
+// Persis versi 14 Des yang bisa + referensi smatpren daily.ts: SATU
+// request, header perangkat (termasuk Accept-Language) + Authorization
+// Bearer <session> + sessionId <session>, tanpa body. Tambahan 15 Des
+// (varian semprot child/web/token SmartPoin, refresh-ulang saat sesi
+// ditolak) dicabut: bukan dari referensi dan menimpa pesan error asli.
+async function dailyRequest(session, method) {
+  const res = await fetchJson(`${HOSTS.engine}/v3/treasurehunt/check-in`, {
+    method,
+    headers: { Authorization: `Bearer ${session}`, sessionId: session },
+  });
+  const status = pick(res.json, 'status');
+  const code = pick(res.json, 'code');
   const bad = (v) => v !== undefined && v !== null && !OK_POINT_STATUSES.includes(String(v).toLowerCase());
-  let current = session;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const res = await fetchJson(`${HOSTS.engine}/v3/treasurehunt/check-in`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${current}`,
-        sessionId: current,
-        'Accept-Language': LANG,
-      },
-    });
-    const status = pick(res.json, 'status');
-    const code = pick(res.json, 'code');
-    if (res.ok && !bad(status) && !(method === 'POST' && bad(code))) {
-      return { json: res.json, session: current };
-    }
+  if (!res.ok || bad(status) || (method === 'POST' && bad(code))) {
     const message = rewardMessage(res.json, 'Check-in harian gagal. Coba lagi.');
-    const sessionRejected = /session is invalid|session.*expired|sesi.*(tidak valid|kedaluwarsa|berakhir)/i.test(message);
-    if (attempt === 0 && sessionRejected && opts.refreshToken) {
-      const login = await refreshAuth(opts.refreshToken, opts.mdn || '');
-      current = login.sessionId;
-      opts._session = current;
-      if (typeof opts.onRefreshed === 'function') {
-        try { opts.onRefreshed(login); } catch { /* abaikan */ }
-      }
-      continue;
-    }
     const detail = `HTTP ${res.status}${code !== undefined && code !== null ? `, kode ${code}` : ''}`;
     throw new Error(`${message} (${detail})`);
   }
-  throw new Error('Check-in harian gagal. Coba lagi.');
+  return res.json;
 }
 
-async function getDailyCheckIn(session, opts = {}) {
-  const { json, session: used } = await dailyRequest(session, 'GET', opts);
-  opts._session = used;
+async function getDailyCheckIn(session) {
+  const json = await dailyRequest(session, 'GET');
   const payload = asRecord(pick(json, 'data') ?? json);
   return normalizeDaily(asRecord(pick(payload, 'result') ?? payload));
 }
 
-async function claimDailyCheckIn(session, opts = {}) {
-  const before = await getDailyCheckIn(session, opts);
+async function claimDailyCheckIn(session) {
+  const before = await getDailyCheckIn(session);
   if (!before.canClaim) throw new Error(before.message);
-  const current = opts._session || session;
-  const { json, session: used } = await dailyRequest(current, 'POST', opts);
-  opts._session = used;
-  const daily = await getDailyCheckIn(used, opts).catch(() => {
+  const json = await dailyRequest(session, 'POST');
+  const daily = await getDailyCheckIn(session).catch(() => {
     const days = before.days.map((d) => ({ ...d, checked: d.day === before.day ? true : d.checked, current: false }));
     const next = days.find((d) => !d.checked) || null;
     if (next) next.current = true;
@@ -1018,7 +986,7 @@ async function claimDailyCheckIn(session, opts = {}) {
       message: 'Kamu sudah check-in hari ini.', days,
     };
   });
-  const summary = await getPointSummary(opts._session || used).catch(() => null);
+  const summary = await getPointSummary(session).catch(() => null);
   const msg = rewardMessage(json, '');
   return {
     success: true,

@@ -353,7 +353,6 @@ async function getSession(ctx) {
   }
   const sess = {
     sessionId: login.sessionId,
-    childSessionId: login.childSessionId || null,
     sessionExp: login.sessionExp,
     mdn: login.mdn || saved.mdn || '',
   };
@@ -572,8 +571,7 @@ async function handleLoginInput(ctx, text) {
     saveSaved(ctx, { mdn, refreshToken: login.refreshToken });
     sessionCaches.set(String(ctx.userId), {
       sessionId: login.sessionId,
-      childSessionId: login.childSessionId || null,
-      sessionExp: login.sessionExp,
+        sessionExp: login.sessionExp,
       mdn,
     });
     st.step = null;
@@ -1502,32 +1500,12 @@ function dailyLines(daily) {
   return lines;
 }
 
-function dailyOpts(ctx, sess) {
-  const saved = loadSaved(ctx);
-  return {
-    mdn: sess.mdn,
-    refreshToken: saved && saved.refreshToken ? saved.refreshToken : null,
-    onRefreshed(login) {
-      const refreshed = {
-        sessionId: login.sessionId,
-        childSessionId: login.childSessionId || null,
-        sessionExp: login.sessionExp,
-        mdn: sf.normalizeMdn(login.mdn || sess.mdn),
-      };
-      sessionCaches.set(String(ctx.userId), refreshed);
-      if (login.refreshToken) {
-        saveSaved(ctx, { mdn: refreshed.mdn, refreshToken: login.refreshToken });
-      }
-    },
-  };
-}
-
 async function handleKlaim(ctx) {
   const chatId = ctx.chatId;
   const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengecek klaim poin harian...');
-  const daily = await sf.getDailyCheckIn(sess.sessionId, dailyOpts(ctx, sess));
+  const daily = await sf.getDailyCheckIn(sess.sessionId);
   const cachedSess = sessionCaches.get(String(ctx.userId));
   const summary = await sf.getPointSummary((cachedSess && cachedSess.sessionId) || sess.sessionId).catch(() => null);
   const lines = dailyLines(daily);
@@ -1552,7 +1530,7 @@ async function handleKlaimGo(ctx) {
     const sess = await ensureSession(ctx);
     if (!sess) return;
     await sendMessage(chatId, 'Mengklaim poin harian...');
-    const result = await sf.claimDailyCheckIn(sess.sessionId, dailyOpts(ctx, sess));
+    const result = await sf.claimDailyCheckIn(sess.sessionId);
     const lines = [result.message];
     if (result.pointsRemaining !== null) lines.push(`SmartPoin sekarang: ${sf.pointsLabel(result.pointsRemaining)}`);
     await sendMessage(chatId, lines.join('\n'), {
