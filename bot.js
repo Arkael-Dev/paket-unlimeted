@@ -341,22 +341,23 @@ async function ensureSession(chatId) {
 
 /* ---------------- menu ---------------- */
 
-function mainMenuKeyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: 'Tembak Paket', callback_data: 'tembak' }],
-      [{ text: 'Paket Aktif Saya', callback_data: 'paket_aktif' }],
-      [
-        { text: 'Poin', callback_data: 'poin' },
-        { text: 'Klaim Poin Harian', callback_data: 'klaim' },
-      ],
-      [{ text: 'Riwayat Transaksi', callback_data: 'riwayat' }],
-      [
-        { text: 'Login / Ganti Nomor', callback_data: 'login' },
-        { text: 'Bantuan', callback_data: 'bantuan' },
-      ],
+function mainMenuKeyboard(loggedIn = false) {
+  const rows = [
+    [{ text: 'Tembak Paket', callback_data: 'tembak' }],
+    [{ text: 'Paket Aktif Saya', callback_data: 'paket_aktif' }],
+    [
+      { text: 'Poin', callback_data: 'poin' },
+      { text: 'Klaim Poin Harian', callback_data: 'klaim' },
     ],
-  };
+    [{ text: 'Riwayat Transaksi', callback_data: 'riwayat' }],
+    [
+      { text: 'Login / Ganti Nomor', callback_data: 'login' },
+      { text: 'Bantuan', callback_data: 'bantuan' },
+    ],
+  ];
+  // Keluar Login hanya masuk akal bila ada nomor yang terhubung.
+  if (loggedIn) rows.push([{ text: 'Keluar Login', callback_data: 'logout' }]);
+  return { inline_keyboard: rows };
 }
 
 function backToMenuKeyboard() {
@@ -375,7 +376,7 @@ async function showMenu(chatId, prefix, options = {}) {
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
-  const extra = { reply_markup: mainMenuKeyboard() };
+  const extra = { reply_markup: mainMenuKeyboard(Boolean(saved && saved.mdn)) };
   if (options.welcome) {
     try {
       await sendWelcomePhoto(chatId, text, extra);
@@ -385,6 +386,55 @@ async function showMenu(chatId, prefix, options = {}) {
     }
   }
   await sendMessage(chatId, text, extra);
+}
+
+/* ---------------- keluar login ---------------- */
+
+async function handleLogoutConfirm(chatId) {
+  const saved = store.load();
+  if (!saved || !saved.mdn) {
+    await showMenu(chatId, 'Belum ada nomor yang terhubung, tidak ada sesi yang perlu dihapus.');
+    return;
+  }
+  await sendMessage(
+    chatId,
+    [
+      `Keluar login dari nomor ${saved.mdn}?`,
+      '',
+      'Sesi nomor terhubung akan dihapus dari bot. Untuk memakai bot lagi kamu harus login ulang dengan OTP lewat SMS.',
+    ].join('\n'),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Ya, Keluar Login', callback_data: 'logout_go' }],
+          [{ text: 'Batal', callback_data: 'menu' }],
+        ],
+      },
+    },
+  );
+}
+
+async function handleLogout(chatId) {
+  const saved = store.load();
+  const mdn = saved && saved.mdn ? saved.mdn : null;
+  // Hapus sesi tersimpan (refresh token) dan cache sesi di memori,
+  // supaya tidak ada sisa login nomor lama yang bisa dipakai lagi.
+  store.clear();
+  sessionCache = null;
+  const st = stateFor(chatId);
+  st.step = null;
+  st.mdn = null;
+  st.pkg = null;
+  st.catalog = null;
+  st.search = null;
+  st.qrisToken = null;
+  st.history = null;
+  await showMenu(
+    chatId,
+    mdn
+      ? `Sudah keluar login. Nomor ${mdn} tidak terhubung lagi. Tekan Login / Ganti Nomor untuk login lagi.`
+      : 'Sudah keluar login. Tekan Login / Ganti Nomor untuk login lagi.',
+  );
 }
 
 async function handleBantuan(chatId) {
@@ -400,6 +450,7 @@ async function handleBantuan(chatId) {
       '/riwayat - riwayat transaksi',
       '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU / tempel link checkout, lalu bayar potong pulsa / QRIS',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
+      '/logout - keluar login, hapus sesi nomor terhubung',
       '/batal - batalkan proses yang sedang jalan',
       '',
       'Menu bot ini hanya untuk pemilik. Pengguna web Arkael Paket yang membeli paket khusus admin mengirim screenshot bukti biaya admin ke bot ini; bukti diteruskan ke kamu dengan tombol Setujui/Tolak. Sesudah kamu setujui, pembeli dapat tombol aktivasi di bot ini dan mengaktifkan paketnya sendiri dengan potong pulsa (login OTP nomornya sendiri, persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
@@ -1420,6 +1471,9 @@ async function handleMessage(msg) {
       await handleTembak(chatId);
     } else if (cmd === '/login') {
       await startLogin(chatId);
+    } else if (cmd === '/logout' || cmd === '/keluar') {
+      st.step = null;
+      await handleLogoutConfirm(chatId);
     } else if (cmd === '/bantuan' || cmd === '/help') {
       await handleBantuan(chatId);
     } else {
@@ -1512,6 +1566,11 @@ async function handleCallback(cb) {
       await handleRiwayat(chatId, m ? m[1] : 'semua', m ? Number(m[2]) : 0);
     } else if (data === 'login') {
       await startLogin(chatId);
+    } else if (data === 'logout') {
+      st.step = null;
+      await handleLogoutConfirm(chatId);
+    } else if (data === 'logout_go') {
+      await handleLogout(chatId);
     } else if (data === 'bantuan') {
       await handleBantuan(chatId);
     } else if (data === 't:noop') {
