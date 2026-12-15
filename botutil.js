@@ -76,6 +76,27 @@ function findSkuSuggestion(code, skus) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+/**
+ * Paket Unlimited: nama mengandung "Unlimited" atau subkategori
+ * "Unlimited" (sama seperti katalog unlimited di web/bot).
+ */
+function isUnlimitedPackage(pkg) {
+  return (
+    /unlimited/i.test(String((pkg && pkg.name) || '')) ||
+    String((pkg && pkg.subcategory) || '').toLowerCase() === 'unlimited'
+  );
+}
+
+/**
+ * Deeplink detail paket di aplikasi mySF (terbukti membuka detail
+ * paket, mis. UNL40K28D5G_CLM). Hanya tautan keluar; harga, biaya
+ * admin, dan aktivasi di bot tidak berubah.
+ */
+function mysfDeeplink(pkg) {
+  const code = String((pkg && pkg.code) || '').trim();
+  return 'https://mysf.id/buy:internet:volume:' + encodeURIComponent(code);
+}
+
 module.exports = {
   ADMIN_ONLY_SKUS,
   isAdminOnlyCode,
@@ -83,4 +104,6 @@ module.exports = {
   friendlyQrisError,
   prefixCandidates,
   findSkuSuggestion,
+  isUnlimitedPackage,
+  mysfDeeplink,
 };

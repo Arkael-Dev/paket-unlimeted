@@ -10,11 +10,14 @@ const {
   friendlyQrisError,
   prefixCandidates,
   findSkuSuggestion,
+  isUnlimitedPackage,
+  mysfDeeplink,
 } = require('../botutil');
 
 test('ADMIN_ONLY_SKUS sama seperti web dan isAdminOnlyCode tidak peka huruf', () => {
-  assert.deepEqual(ADMIN_ONLY_SKUS, ['UNL40K28D5G_CLM', 'UNL50K28D5G_CLM']);
+  assert.deepEqual(ADMIN_ONLY_SKUS, ['UNL40K28D5G_CLM', 'UNL45K28D5G_CLM', 'UNL50K28D5G_CLM', 'UNL55K28D5G_CLM', 'UNL60K28D5G_CLM', 'UNL65K28D5G_CLM', 'UNL70K28D5G_CLM', 'UNL75K28D5G_CLM', 'UNL80K28D5G_CLM', 'UNL85K28D5G_CLM', 'UNL90K28D5G_CLM']);
   assert.equal(isAdminOnlyCode('UNL40K28D5G_CLM'), true);
+  assert.equal(isAdminOnlyCode('UNL45K28D5G_CLM'), true);
   assert.equal(isAdminOnlyCode(' unl40k28d5g_clm '), true);
   assert.equal(isAdminOnlyCode('UNL40K28'), false);
   assert.equal(isAdminOnlyCode(''), false);
@@ -76,4 +79,15 @@ test('findSkuSuggestion menolak kode persis, ambigu, dan yang tidak ada', () => 
   assert.deepEqual(prefixCandidates('KODETIDAKADA123', skus), []);
   assert.equal(findSkuSuggestion('', skus), null);
   assert.equal(findSkuSuggestion('UNL40K28', null), null);
+});
+
+test('deeplink mySF hanya untuk paket Unlimited, format terbukti', () => {
+  assert.equal(isUnlimitedPackage({ name: 'Unlimited 5G - 28 Hari', subcategory: '' }), true);
+  assert.equal(isUnlimitedPackage({ name: 'Paket Lain', subcategory: 'Unlimited' }), true);
+  assert.equal(isUnlimitedPackage({ name: 'Nonstop 8GB', subcategory: 'Nonstop' }), false);
+  assert.equal(isUnlimitedPackage(null), false);
+  assert.equal(
+    mysfDeeplink({ code: 'UNL40K28D5G_CLM' }),
+    'https://mysf.id/buy:internet:volume:UNL40K28D5G_CLM',
+  );
 });
