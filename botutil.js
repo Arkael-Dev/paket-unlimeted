@@ -89,8 +89,8 @@ function isUnlimitedPackage(pkg) {
 
 /**
  * Deeplink detail paket di aplikasi mySF (terbukti membuka detail
- * paket, mis. UNL40K28D5G_CLM). Hanya tautan keluar; harga, biaya
- * admin, dan aktivasi di bot tidak berubah.
+ * paket, mis. UNL40K28D5G_CLM). KHUSUS OWNER: user biasa tidak boleh
+ * melihat deeplink ini karena bisa bypass biaya admin.
  */
 function mysfDeeplink(pkg) {
   const code = String((pkg && pkg.code) || '').trim();

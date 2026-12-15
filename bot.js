@@ -1034,9 +1034,7 @@ async function showPackageDetail(ctx, sess, pkg, note) {
     await sendMessage(chatId, lines.join('\n'), {
       reply_markup: {
         inline_keyboard: [
-          ...(isUnlimitedPackage(pkg)
-            ? [[{ text: 'Buka di mySF', url: mysfDeeplink(pkg) }]]
-            : []),
+          // Deeplink mySF TIDAK ditampilkan ke user biasa: bisa bypass biaya admin.
           [{ text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' }],
           [
             { text: 'Tembak Paket', callback_data: 'tembak' },
@@ -1057,7 +1055,8 @@ async function showPackageDetail(ctx, sess, pkg, note) {
     rows.push([{ text: 'Potong Pulsa (pulsa tidak cukup)', callback_data: 'pulsa_kurang' }]);
   }
   if (!qrisBlocked) rows.push([{ text: 'Bayar QRIS', callback_data: 'buy_qris' }]);
-  if (isUnlimitedPackage(pkg)) {
+  // Deeplink mySF khusus owner: user biasa bisa bypass biaya admin lewat tautan ini.
+  if (isOwnerCtx(ctx) && isUnlimitedPackage(pkg)) {
     rows.push([{ text: 'Buka di mySF', url: mysfDeeplink(pkg) }]);
   }
   rows.push([{ text: 'Batal', callback_data: 'batal' }]);

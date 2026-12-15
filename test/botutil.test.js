@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const catalog = require('../catalog');
 const {
   ADMIN_ONLY_SKUS,
@@ -90,4 +92,11 @@ test('deeplink mySF hanya untuk paket Unlimited, format terbukti', () => {
     mysfDeeplink({ code: 'UNL40K28D5G_CLM' }),
     'https://mysf.id/buy:internet:volume:UNL40K28D5G_CLM',
   );
+});
+
+test('tombol Buka di mySF bot khusus owner, tidak untuk user biasa', () => {
+  const bot = fs.readFileSync(path.join(__dirname, '..', 'bot.js'), 'utf8');
+  assert.ok(bot.includes('isOwnerCtx(ctx) && isUnlimitedPackage(pkg)'));
+  // Hanya satu tombol mySF tersisa (jalur owner); jalur gated user biasa bersih.
+  assert.equal((bot.match(/Buka di mySF/g) || []).length, 1);
 });
