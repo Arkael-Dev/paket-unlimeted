@@ -14,6 +14,8 @@
  * Sesi Smartfren pembeli disimpan terenkripsi per pengguna Telegram di
  * data/buyer-sessions.enc (AES-256-GCM, SESSION_SECRET yang sama dengan
  * sesi owner, file terpisah supaya sesi owner tidak pernah tertimpa).
+ * File yang sama juga menyimpan sesi menu pengguna biasa di bot.js,
+ * jadi login aktivasi dan login menu adalah sesi yang sama per pengguna.
  * OTP dan token sesi tidak pernah dicetak ke log.
  *
  * Dependensi Telegram + Smartfren disuntik dari bot.js supaya alur ini

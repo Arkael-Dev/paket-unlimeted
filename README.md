@@ -6,10 +6,12 @@ aktif paket unlimited. Logika API Smartfren diport dari aplikasi web
 smatpren (login OTP, cek pulsa dan masa aktif, katalog paket, beli potong
 pulsa, dan QRIS).
 
-Menu dan katalog hanya untuk satu ID Telegram (pemilik). Pengguna lain
-memakai bot untuk mengirim screenshot bukti pembayaran biaya admin paket
-khusus admin dari web Arkael Paket (arkaelpaket.us.ci) beserta kode
-ordernya; bukti diteruskan ke pemilik dengan tombol Setujui/Tolak.
+Menu dan katalog bisa dipakai owner dan pengguna biasa; setiap pengguna
+Telegram login nomor Smartfren-nya sendiri dan sesinya terpisah per
+pengguna (tembak paket, paket aktif, poin, klaim poin harian, riwayat).
+Paket khusus admin tetap lewat bukti biaya admin dari web Arkael Paket
+(arkaelpaket.us.ci): pengguna mengirim screenshot bukti beserta kode
+ordernya, bukti diteruskan ke pemilik dengan tombol Setujui/Tolak.
 Sesudah disetujui, pembeli mengaktifkan paketnya sendiri dari bot dengan
 potong pulsa (login OTP nomornya sendiri, sekali pakai).
 
@@ -45,9 +47,9 @@ potong pulsa (login OTP nomornya sendiri, sekali pakai).
   sebagai caption foto ke bot ini. Bukti diteruskan ke owner dengan
   keterangan kode order, nomor Smartfren, SKU, biaya, dan pengirim, plus
   tombol **Setujui** / **Tolak**. Setelah disetujui, pembeli menerima
-  tombol **Aktifkan Paket (Potong Pulsa)** di bot ini (juga ditawarkan
-  lagi bila pembeli mengirim /start atau pesan apa pun selama order masih
-  approved): pembeli login nomor Smartfren-nya sendiri lewat OTP (nomor
+  tombol **Aktifkan Paket (Potong Pulsa)** di bot ini (juga tampil di menu
+  utama pembeli selama order masih approved): pembeli login nomor
+  Smartfren-nya sendiri lewat OTP (nomor
   harus sama dengan nomor di order), melihat paket, harga, dan pulsanya,
   lalu konfirmasi eksplisit sebelum pulsa dipotong. Aktivasi sukses
   menandai order `used` dan owner dinotifikasi; aktivasi gagal (pulsa
@@ -137,15 +139,17 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 
 ## Keamanan
 
-- Menu dan katalog hanya untuk `OWNER_ID`. ID lain hanya dilayani alur
-  kirim bukti biaya admin dan aktivasi paket order-nya sendiri yang sudah
-  disetujui (SKU order itu saja, tanpa katalog/menu lain); tombol
+- Menu dan katalog untuk semua pengguna di chat pribadi, masing-masing
+  dengan sesi nomornya sendiri. Paket khusus admin tidak bisa langsung
+  dibeli pengguna biasa dari menu; jalurnya tetap order web + bukti biaya
+  admin + persetujuan owner + aktivasi sekali pakai. Tombol
   Setujui/Tolak hanya bisa ditekan owner, tombol aktivasi hanya bisa
   dipakai pemilik order.
 - Sesi Smartfren owner (refresh token) disimpan terenkripsi AES-256-GCM di
-  `data/session.enc` dengan izin file `600`. Sesi pembeli disimpan
+  `data/session.enc` dengan izin file `600`. Sesi pengguna biasa disimpan
   terpisah per pengguna Telegram di `data/buyer-sessions.enc` (enkripsi
-  dan izin yang sama), jadi sesi owner tidak pernah tertimpa sesi pembeli.
+  dan izin yang sama, file yang sama dengan sesi aktivasi pembeli), jadi
+  sesi antar pengguna tidak pernah tertimpa.
   Kuncinya dari `SESSION_SECRET`. Token bot, OTP, refresh token, dan
   session tidak pernah dicetak ke log atau dikirim ke Telegram.
 - Jangan commit file `.env` dan folder `data/` ke repo (sudah masuk
@@ -182,4 +186,4 @@ node --test
 Tes memakai fetch tiruan, tidak menghubungi server Smartfren dan tidak
 memakai uang sungguhan.
 
-Menu owner: Tembak Paket, Paket Aktif Saya, Poin (SmartPoin + katalog hadiah + tukar poin), Klaim Poin Harian, Riwayat Transaksi (filter Paket/Pulsa/Poin), Login/Ganti Nomor, Bantuan. Perintah: /poin, /klaim, /riwayat.
+Menu semua pengguna: Tembak Paket, Paket Aktif Saya, Poin (SmartPoin + katalog hadiah + tukar poin), Klaim Poin Harian, Riwayat Transaksi (filter Paket/Pulsa/Poin), Login/Ganti Nomor, Bantuan. Perintah: /poin, /klaim, /riwayat.

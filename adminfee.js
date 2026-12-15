@@ -3,12 +3,13 @@
 /**
  * Alur bukti biaya admin paket khusus admin di bot Telegram.
  *
- * Pengguna non-owner hanya bisa memakai bot untuk satu hal: mengirim
+ * Pengguna biasa memakai menu bot yang sama seperti owner (di bot.js),
+ * tetapi paket khusus admin tetap lewat alur ini: pengguna mengirim
  * screenshot bukti pembayaran biaya admin beserta kode order (dibuat di
  * web Arkael Paket) sebagai caption foto. Bukti diteruskan ke owner
  * dengan tombol Setujui/Tolak. Sesudah disetujui, pembeli diberi tombol
  * aktivasi potong pulsa di bot (alur login OTP + beli ada di buyer.js,
- * sekali pakai). Menu dan katalog tetap khusus owner (di bot.js).
+ * sekali pakai).
  *
  * Dependensi Telegram disuntik dari bot.js supaya alur ini bisa dites
  * dengan stub tanpa jaringan.
@@ -17,7 +18,7 @@
 const { extractOrderId } = require('./orders');
 
 const INSTRUCTIONS = [
-  'Bot ini untuk mengirim bukti pembayaran biaya admin paket khusus admin Arkael Paket.',
+  'Kirim bukti pembayaran biaya admin paket khusus admin Arkael Paket ke bot ini.',
   '',
   'Admin tidak memotong pulsa kalian. Biaya admin Rp5.000 dibayar ke QRIS admin sebagai biaya jasa membuka akses paket. Harga paket dipotong dari pulsa nomor kamu sendiri saat kamu mengaktifkan paket, bukan oleh admin. Pastikan pulsa kamu cukup sebelum aktivasi.',
   '',
@@ -70,7 +71,8 @@ function createAdminFeeHandler(deps) {
     ].join('\n');
   }
 
-  /** Pesan dari non-owner: hanya alur kirim bukti, tanpa menu apa pun. */
+  /** Foto bukti dari pengguna biasa (bot.js yang mengarahkan foto ke sini;
+   *  pesan tanpa foto dibalas instruksi kirim bukti). */
   async function handleNonOwnerMessage(msg) {
     const chatId = msg.chat.id;
     const photos = Array.isArray(msg.photo) ? msg.photo : null;

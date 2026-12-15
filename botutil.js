@@ -42,7 +42,7 @@ function normalizeSkuInput(input) {
 
 /**
  * Pesan error buat QRIS yang ramah, sama seperti friendlyBuyError di web.
- * Bot ini khusus pemilik (admin), jadi saran potong pulsa selalu ikut.
+ * Saran potong pulsa selalu ikut untuk paket yang boleh dibeli langsung.
  * Error lain diteruskan apa adanya.
  */
 function friendlyQrisError(err) {

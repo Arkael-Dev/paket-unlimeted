@@ -3,13 +3,15 @@
 /**
  * Bot Telegram paket-unlimeted (@unlimitedpaket_bot).
  * Bot tembak paket Smartfren (beli/aktifkan paket, terutama perpanjang
- * masa aktif unlimited) langsung dari Telegram untuk owner, plus alur
- * bukti biaya admin paket khusus admin untuk pengguna web Arkael Paket:
- * pengguna non-owner mengirim screenshot bukti + kode order, owner
- * menyetujui/menolak dari bot ini, lalu pembeli yang disetujui bisa
- * mengaktifkan paketnya sendiri dari bot dengan potong pulsa (login OTP
- * nomornya sendiri, sekali pakai, lihat buyer.js). Menu dan katalog
- * tetap khusus OWNER_ID.
+ * masa aktif unlimited) langsung dari Telegram untuk owner dan pengguna
+ * biasa. Setiap pengguna Telegram login nomor Smartfren-nya sendiri
+ * (OTP) dan sesinya tersimpan terpisah per pengguna; menu tembak paket,
+ * paket aktif, poin, klaim poin harian, dan riwayat sama untuk semua.
+ * Paket khusus admin tetap lewat alur bukti biaya admin: pengguna
+ * mengirim screenshot bukti + kode order, owner menyetujui/menolak dari
+ * bot ini, lalu pembeli yang disetujui bisa mengaktifkan paketnya
+ * sendiri dari bot dengan potong pulsa (sekali pakai, lihat buyer.js).
+ * Hanya tombol Setujui/Tolak biaya admin yang khusus OWNER_ID.
  * Node >= 18, tanpa dependensi. Long polling Telegram Bot API.
  */
 
@@ -26,7 +28,7 @@ const {
 } = require('./botutil');
 const { createStore } = require('./store');
 const { createOrdersStore } = require('./orders');
-const { createAdminFeeHandler } = require('./adminfee');
+const { createAdminFeeHandler, INSTRUCTIONS: ADMIN_FEE_INSTRUCTIONS } = require('./adminfee');
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
@@ -258,8 +260,14 @@ const adminFee = createAdminFeeHandler({
   formatRp: sf.formatRp,
 });
 
-/* Aktivasi paket khusus admin oleh pembeli yang disetujui (buyer.js).
- * Sesi pembeli terpisah dari sesi owner: data/buyer-sessions.enc. */
+/* Sesi pengguna biasa tersimpan terenkripsi per pengguna Telegram di
+ * data/buyer-sessions.enc (file yang sama dengan sesi aktivasi pembeli
+ * di buyer.js, supaya login menu dan login aktivasi adalah sesi yang
+ * sama). Sesi owner tetap di file lamanya data/session.enc (store.js)
+ * supaya login owner yang sudah ada tidak hilang. */
+const userSessions = createBuyerSessionsStore({ secret: SESSION_SECRET });
+
+/* Aktivasi paket khusus admin oleh pembeli yang disetujui (buyer.js). */
 const buyer = createBuyerHandler({
   orders,
   ownerId: OWNER_ID,
@@ -267,7 +275,7 @@ const buyer = createBuyerHandler({
   answerCallback,
   sf,
   findPackage: catalog.byCode,
-  sessions: createBuyerSessionsStore({ secret: SESSION_SECRET }),
+  sessions: userSessions,
   formatRp: sf.formatRp,
 });
 
@@ -275,8 +283,11 @@ const buyer = createBuyerHandler({
 
 const states = new Map();
 
-function stateFor(chatId) {
-  let st = states.get(chatId);
+/** State alur per pengguna Telegram (bukan per chat), supaya pengguna
+ *  biasa tidak saling menimpa langkah login/pembelian. */
+function stateFor(userId) {
+  const key = String(userId);
+  let st = states.get(key);
   if (!st) {
     st = {
       step: null,
@@ -287,12 +298,33 @@ function stateFor(chatId) {
       busy: false,
       qrisToken: null,
     };
-    states.set(chatId, st);
+    states.set(key, st);
   }
   return st;
 }
 
-let sessionCache = null; // { sessionId, sessionExp, mdn }
+function isOwnerCtx(ctx) {
+  return String(ctx.userId) === OWNER_ID;
+}
+
+/** Sesi tersimpan milik pengguna ini saja: owner di store lama,
+ *  pengguna biasa di userSessions per pengguna Telegram. */
+function loadSaved(ctx) {
+  return isOwnerCtx(ctx) ? store.load() : userSessions.get(ctx.userId);
+}
+
+function saveSaved(ctx, entry) {
+  if (isOwnerCtx(ctx)) store.save(entry);
+  else userSessions.set(ctx.userId, entry);
+}
+
+function clearSaved(ctx) {
+  if (isOwnerCtx(ctx)) store.clear();
+  else userSessions.clear(ctx.userId);
+}
+
+// Cache sesi hidup per pengguna Telegram: userId -> { sessionId, sessionExp, mdn }
+const sessionCaches = new Map();
 
 class SessionError extends Error {
   constructor(message) {
@@ -301,41 +333,45 @@ class SessionError extends Error {
   }
 }
 
-async function getSession() {
+async function getSession(ctx) {
+  const key = String(ctx.userId);
   const now = Math.floor(Date.now() / 1000);
-  if (sessionCache && sessionCache.sessionExp - now > 120) return sessionCache;
-  const saved = store.load();
+  const cached = sessionCaches.get(key);
+  if (cached && cached.sessionExp - now > 120) return cached;
+  const saved = loadSaved(ctx);
   if (!saved || !saved.refreshToken) {
-    sessionCache = null;
+    sessionCaches.delete(key);
     throw new SessionError('Belum ada nomor Smartfren yang terhubung.');
   }
   let login;
   try {
     login = await sf.refreshAuth(saved.refreshToken, saved.mdn || '');
   } catch {
-    store.clear();
-    sessionCache = null;
+    clearSaved(ctx);
+    sessionCaches.delete(key);
     throw new SessionError('Sesi Smartfren berakhir, perlu login ulang dengan OTP.');
   }
-  sessionCache = {
+  const sess = {
     sessionId: login.sessionId,
     childSessionId: login.childSessionId || null,
     sessionExp: login.sessionExp,
     mdn: login.mdn || saved.mdn || '',
   };
+  sessionCaches.set(key, sess);
   if (login.refreshToken && login.refreshToken !== saved.refreshToken) {
-    store.save({ mdn: sessionCache.mdn, refreshToken: login.refreshToken });
+    saveSaved(ctx, { mdn: sess.mdn, refreshToken: login.refreshToken });
   }
-  return sessionCache;
+  return sess;
 }
 
 /** Ambil sesi; bila belum login / sesi habis, mulai alur login dan kembalikan null. */
-async function ensureSession(chatId) {
+async function ensureSession(ctx) {
+  const chatId = ctx.chatId;
   try {
-    return await getSession();
+    return await getSession(ctx);
   } catch (err) {
     await sendMessage(chatId, err.message);
-    await startLogin(chatId);
+    await startLogin(ctx);
     return null;
   }
 }
@@ -365,8 +401,9 @@ function backToMenuKeyboard() {
   return { inline_keyboard: [[{ text: 'Menu Utama', callback_data: 'menu' }]] };
 }
 
-async function showMenu(chatId, prefix, options = {}) {
-  const saved = store.load();
+async function showMenu(ctx, prefix, options = {}) {
+  const chatId = ctx.chatId;
+  const saved = loadSaved(ctx);
   const lines = [];
   if (prefix) lines.push(prefix, '');
   lines.push('Bot Tembak Paket Smartfren');
@@ -377,7 +414,23 @@ async function showMenu(chatId, prefix, options = {}) {
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
-  const extra = { reply_markup: mainMenuKeyboard(Boolean(saved && saved.mdn)) };
+  const keyboard = mainMenuKeyboard(Boolean(saved && saved.mdn));
+  if (!isOwnerCtx(ctx)) {
+    // Alur bukti biaya admin tetap tersedia dari menu pengguna biasa,
+    // dan order yang sudah disetujui langsung dapat tombol aktivasi.
+    for (const order of buyer.approvedOrdersFor(ctx.userId, chatId)) {
+      keyboard.inline_keyboard.push([
+        {
+          text: `Aktifkan Paket Khusus Admin (${order.id})`,
+          callback_data: `buy1:start:${order.id}`,
+        },
+      ]);
+    }
+    keyboard.inline_keyboard.push([
+      { text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' },
+    ]);
+  }
+  const extra = { reply_markup: keyboard };
   if (options.welcome) {
     try {
       await sendWelcomePhoto(chatId, text, extra);
@@ -391,10 +444,11 @@ async function showMenu(chatId, prefix, options = {}) {
 
 /* ---------------- keluar login ---------------- */
 
-async function handleLogoutConfirm(chatId) {
-  const saved = store.load();
+async function handleLogoutConfirm(ctx) {
+  const chatId = ctx.chatId;
+  const saved = loadSaved(ctx);
   if (!saved || !saved.mdn) {
-    await showMenu(chatId, 'Belum ada nomor yang terhubung, tidak ada sesi yang perlu dihapus.');
+    await showMenu(ctx, 'Belum ada nomor yang terhubung, tidak ada sesi yang perlu dihapus.');
     return;
   }
   await sendMessage(
@@ -415,14 +469,16 @@ async function handleLogoutConfirm(chatId) {
   );
 }
 
-async function handleLogout(chatId) {
-  const saved = store.load();
+async function handleLogout(ctx) {
+  const chatId = ctx.chatId;
+  const saved = loadSaved(ctx);
   const mdn = saved && saved.mdn ? saved.mdn : null;
-  // Hapus sesi tersimpan (refresh token) dan cache sesi di memori,
-  // supaya tidak ada sisa login nomor lama yang bisa dipakai lagi.
-  store.clear();
-  sessionCache = null;
-  const st = stateFor(chatId);
+  // Hapus sesi tersimpan pengguna ini saja (refresh token) dan cache
+  // sesinya di memori, supaya tidak ada sisa login nomor lama yang bisa
+  // dipakai lagi dan sesi pengguna lain tidak ikut terhapus.
+  clearSaved(ctx);
+  sessionCaches.delete(String(ctx.userId));
+  const st = stateFor(ctx.userId);
   st.step = null;
   st.mdn = null;
   st.pkg = null;
@@ -431,14 +487,15 @@ async function handleLogout(chatId) {
   st.qrisToken = null;
   st.history = null;
   await showMenu(
-    chatId,
+    ctx,
     mdn
       ? `Sudah keluar login. Nomor ${mdn} tidak terhubung lagi. Tekan Login / Ganti Nomor untuk login lagi.`
       : 'Sudah keluar login. Tekan Login / Ganti Nomor untuk login lagi.',
   );
 }
 
-async function handleBantuan(chatId) {
+async function handleBantuan(ctx) {
+  const chatId = ctx.chatId;
   await sendMessage(
     chatId,
     [
@@ -454,7 +511,7 @@ async function handleBantuan(chatId) {
       '/logout - keluar login, hapus sesi nomor terhubung',
       '/batal - batalkan proses yang sedang jalan',
       '',
-      'Menu bot ini hanya untuk pemilik. Pengguna web Arkael Paket yang membeli paket khusus admin mengirim screenshot bukti biaya admin ke bot ini; bukti diteruskan ke kamu dengan tombol Setujui/Tolak. Sesudah kamu setujui, pembeli dapat tombol aktivasi di bot ini dan mengaktifkan paketnya sendiri dengan potong pulsa (login OTP nomornya sendiri, persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
+      'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren-nya sendiri: login OTP dulu, sesi tiap pengguna terpisah. Paket khusus admin tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
     ].join('\n'),
     { reply_markup: backToMenuKeyboard() },
   );
@@ -462,8 +519,9 @@ async function handleBantuan(chatId) {
 
 /* ---------------- login OTP ---------------- */
 
-async function startLogin(chatId) {
-  const st = stateFor(chatId);
+async function startLogin(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   st.step = 'await_mdn';
   st.pkg = null;
   await sendMessage(
@@ -472,8 +530,9 @@ async function startLogin(chatId) {
   );
 }
 
-async function handleLoginInput(chatId, text) {
-  const st = stateFor(chatId);
+async function handleLoginInput(ctx, text) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   if (st.step === 'await_mdn') {
     if (!sf.validateMdn(text)) {
       await sendMessage(
@@ -510,11 +569,22 @@ async function handleLoginInput(chatId, text) {
       return;
     }
     const mdn = sf.normalizeMdn(login.mdn || st.mdn);
-    store.save({ mdn, refreshToken: login.refreshToken });
-    sessionCache = { sessionId: login.sessionId, childSessionId: login.childSessionId || null, sessionExp: login.sessionExp, mdn };
+    saveSaved(ctx, { mdn, refreshToken: login.refreshToken });
+    sessionCaches.set(String(ctx.userId), {
+      sessionId: login.sessionId,
+      childSessionId: login.childSessionId || null,
+      sessionExp: login.sessionExp,
+      mdn,
+    });
     st.step = null;
     st.mdn = null;
-    await showMenu(chatId, `Login berhasil. Nomor terhubung: ${mdn}`);
+    // Ganti nomor: cache nomor lama tidak boleh terbawa ke nomor baru.
+    st.pkg = null;
+    st.catalog = null;
+    st.search = null;
+    st.history = null;
+    st.reward = null;
+    await showMenu(ctx, `Login berhasil. Nomor terhubung: ${mdn}`);
   }
 }
 
@@ -525,8 +595,9 @@ function packageLine(pkg) {
   return `- ${pkg.name}${expiry ? ` (berlaku s.d. ${expiry})` : ''}`;
 }
 
-async function handleCek(chatId) {
-  const sess = await ensureSession(chatId);
+async function handleCek(ctx) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengecek pulsa dan masa aktif...');
   const account = await sf.getAccount(sess.sessionId, sess.mdn);
@@ -550,8 +621,9 @@ async function handleCek(chatId) {
   await sendMessage(chatId, lines.join('\n'), { reply_markup: backToMenuKeyboard() });
 }
 
-async function handlePaketAktif(chatId) {
-  const sess = await ensureSession(chatId);
+async function handlePaketAktif(ctx) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengambil paket aktif...');
   const account = await sf.getAccount(sess.sessionId, sess.mdn).catch(() => null);
@@ -613,7 +685,8 @@ function tembakMenuKeyboard() {
   };
 }
 
-async function handleTembak(chatId) {
+async function handleTembak(ctx) {
+  const chatId = ctx.chatId;
   await sendMessage(
     chatId,
     [
@@ -626,7 +699,8 @@ async function handleTembak(chatId) {
   );
 }
 
-async function staleCallback(chatId) {
+async function staleCallback(ctx) {
+  const chatId = ctx.chatId;
   await sendMessage(
     chatId,
     'Pilihan itu sudah tidak tersedia. Mulai lagi dari menu Tembak Paket ya.',
@@ -656,7 +730,8 @@ function paginationRow(page, pages, dataForPage) {
 }
 
 /** Tampilkan satu halaman daftar paket katalog, satu tombol per paket. */
-async function showSkuList(chatId, { title, items, page, dataForPage, backData }) {
+async function showSkuList(ctx, { title, items, page, dataForPage, backData }) {
+  const chatId = ctx.chatId;
   const result = catalog.paginate(items, page, PAGE_SIZE);
   const rows = result.items.map(skuButton);
   const nav = paginationRow(result.page, result.pages, dataForPage);
@@ -668,9 +743,10 @@ async function showSkuList(chatId, { title, items, page, dataForPage, backData }
   await sendMessage(chatId, title, { reply_markup: { inline_keyboard: rows } });
 }
 
-async function handleUnlimited(chatId, page) {
+async function handleUnlimited(ctx, page) {
+  const chatId = ctx.chatId;
   const items = catalog.unlimitedSkus();
-  await showSkuList(chatId, {
+  await showSkuList(ctx, {
     title: `Perpanjang Masa Aktif — pilih paket Unlimited (${items.length} paket, termurah dulu):`,
     items,
     page,
@@ -679,8 +755,9 @@ async function handleUnlimited(chatId, page) {
   });
 }
 
-async function handleHot(chatId, page) {
-  await showSkuList(chatId, {
+async function handleHot(ctx, page) {
+  const chatId = ctx.chatId;
+  await showSkuList(ctx, {
     title: 'Hot SKU — paket paling dicari:',
     items: catalog.hotSkus(),
     page,
@@ -689,7 +766,8 @@ async function handleHot(chatId, page) {
   });
 }
 
-async function handleCategories(chatId) {
+async function handleCategories(ctx) {
+  const chatId = ctx.chatId;
   const rows = catalog
     .categories()
     .map((cat) => [{ text: `${cat.name} (${cat.count})`, callback_data: `t:cat:${cat.index}` }]);
@@ -702,10 +780,11 @@ async function handleCategories(chatId) {
   });
 }
 
-async function handleSubcategories(chatId, catIndex) {
+async function handleSubcategories(ctx, catIndex) {
+  const chatId = ctx.chatId;
   const cat = catalog.categoryByIndex(catIndex);
   if (!cat) {
-    await staleCallback(chatId);
+    await staleCallback(ctx);
     return;
   }
   const rows = catalog
@@ -725,15 +804,16 @@ async function handleSubcategories(chatId, catIndex) {
   });
 }
 
-async function handleSubList(chatId, catIndex, subIndex, page) {
+async function handleSubList(ctx, catIndex, subIndex, page) {
+  const chatId = ctx.chatId;
   const cat = catalog.categoryByIndex(catIndex);
   const sub = cat ? catalog.subcategoryByIndex(cat.name, subIndex) : null;
   if (!cat || !sub) {
-    await staleCallback(chatId);
+    await staleCallback(ctx);
     return;
   }
   const items = catalog.listBySubcategory(cat.name, sub.name);
-  await showSkuList(chatId, {
+  await showSkuList(ctx, {
     title: `${cat.name} — ${sub.name || cat.name} (${items.length} paket):`,
     items,
     page,
@@ -742,8 +822,9 @@ async function handleSubList(chatId, catIndex, subIndex, page) {
   });
 }
 
-async function handleSearchPrompt(chatId) {
-  const st = stateFor(chatId);
+async function handleSearchPrompt(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   st.step = 'await_search';
   await sendMessage(
     chatId,
@@ -751,13 +832,14 @@ async function handleSearchPrompt(chatId) {
   );
 }
 
-async function showSearchResults(chatId, page) {
-  const st = stateFor(chatId);
+async function showSearchResults(ctx, page) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   if (!st.search || !st.search.items.length) {
-    await staleCallback(chatId);
+    await staleCallback(ctx);
     return;
   }
-  await showSkuList(chatId, {
+  await showSkuList(ctx, {
     title: `Hasil cari "${st.search.keyword}": ${st.search.items.length} paket`,
     items: st.search.items,
     page,
@@ -766,8 +848,9 @@ async function showSearchResults(chatId, page) {
   });
 }
 
-async function handleSearchInput(chatId, text) {
-  const st = stateFor(chatId);
+async function handleSearchInput(ctx, text) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   const keyword = text.trim();
   st.step = null;
   if (!keyword) {
@@ -791,15 +874,16 @@ async function handleSearchInput(chatId, text) {
     return;
   }
   st.search = { keyword, items };
-  await showSearchResults(chatId, 0);
+  await showSearchResults(ctx, 0);
 }
 
-async function handleLive(chatId) {
-  const sess = await ensureSession(chatId);
+async function handleLive(ctx) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengambil rekomendasi paket dari server...');
   const liveCatalog = await sf.getCatalog(sess.sessionId);
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   st.catalog = new Map(liveCatalog.map((pkg) => [pkg.code, pkg]));
   const cheapest = liveCatalog
     .filter((pkg) => Buffer.byteLength(`pkg:${pkg.code}`) <= 64)
@@ -846,10 +930,41 @@ function seedFallbackPkg(seed) {
  * menentukan tombol potong pulsa; paket live/manual tanpa info mode
  * dianggap bisa potong pulsa seperti sebelumnya.
  */
-async function showPackageDetail(chatId, sess, pkg, note) {
-  const st = stateFor(chatId);
+/**
+ * Paket khusus admin untuk pengguna biasa tidak boleh langsung dibeli
+ * dari menu (itu melewati biaya admin). Jalurnya tetap: order di web,
+ * bayar biaya admin, kirim bukti ke bot, disetujui, lalu aktivasi
+ * sekali pakai lewat buyer.js. Owner bebas membeli langsung.
+ */
+function adminGateBlocked(ctx, pkg) {
+  return Boolean(pkg) && isAdminOnlyCode(pkg.code) && !isOwnerCtx(ctx);
+}
+
+async function sendAdminGate(ctx) {
+  await sendMessage(
+    ctx.chatId,
+    [
+      'Paket ini khusus admin, tidak bisa langsung dibeli dari menu bot.',
+      '',
+      'Buat order paket ini di web Arkael Paket (arkaelpaket.us.ci), bayar biaya adminnya, lalu kirim screenshot bukti pembayaran beserta kode order ke bot ini. Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di menu bot ini.',
+    ].join('\n'),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' }],
+          [{ text: 'Menu Utama', callback_data: 'menu' }],
+        ],
+      },
+    },
+  );
+}
+
+async function showPackageDetail(ctx, sess, pkg, note) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   const account = await sf.getAccount(sess.sessionId, sess.mdn);
-  st.pkg = pkg;
+  const gated = adminGateBlocked(ctx, pkg);
+  st.pkg = gated ? null : pkg;
   const modesKnown = typeof pkg.purchaseModes === 'string' && pkg.purchaseModes !== '';
   const pulsaMode = !modesKnown || catalog.canPayPulsa(pkg);
   const enough = account.balance >= pkg.price;
@@ -911,6 +1026,24 @@ async function showPackageDetail(chatId, sess, pkg, note) {
   if (qrisBlocked) {
     lines.push('', 'Paket ini hanya bisa dibayar potong pulsa, QRIS Smartfren menolaknya.');
   }
+  if (gated) {
+    lines.push(
+      '',
+      'Paket khusus admin tidak bisa langsung dibeli dari menu bot. Buat order di web Arkael Paket, bayar biaya admin, lalu kirim bukti pembayaran beserta kode order ke bot ini. Sesudah disetujui admin, tombol aktivasi potong pulsa muncul di menu.',
+    );
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' }],
+          [
+            { text: 'Tembak Paket', callback_data: 'tembak' },
+            { text: 'Menu Utama', callback_data: 'menu' },
+          ],
+        ],
+      },
+    });
+    return;
+  }
   lines.push('', 'Bayar pakai apa?');
   const rows = [];
   if (pulsaMode && enough) {
@@ -926,13 +1059,14 @@ async function showPackageDetail(chatId, sess, pkg, note) {
 }
 
 /** Pilih paket dari katalog (Hot/kategori/cari/Unlimited): harga live dari server. */
-async function handleSelectSeedSku(chatId, index, extraNote) {
+async function handleSelectSeedSku(ctx, index, extraNote) {
+  const chatId = ctx.chatId;
   const seed = catalog.byIndex(index);
   if (!seed || !catalog.isBuyable(seed)) {
-    await staleCallback(chatId);
+    await staleCallback(ctx);
     return;
   }
-  const sess = await ensureSession(chatId);
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, `Mengambil harga terbaru ${seed.name}...`);
   let pkg;
@@ -958,11 +1092,12 @@ async function handleSelectSeedSku(chatId, index, extraNote) {
     pkg = seedFallbackPkg(seed);
     note = 'Harga dari katalog; harga server bisa berbeda.';
   }
-  await showPackageDetail(chatId, sess, pkg, [extraNote, note].filter(Boolean).join('\n'));
+  await showPackageDetail(ctx, sess, pkg, [extraNote, note].filter(Boolean).join('\n'));
 }
 
 /** Kode SKU manual tidak ketemu: pesan jelas + arahkan ke katalog, bukan error mentah. */
-async function sendSkuNotFound(chatId, code) {
+async function sendSkuNotFound(ctx, code) {
+  const chatId = ctx.chatId;
   const candidates = prefixCandidates(code, catalog.all());
   const lines = [`Kode paket "${code}" tidak ditemukan.`];
   if (candidates.length > 1) {
@@ -994,7 +1129,8 @@ async function sendSkuNotFound(chatId, code) {
  * Kode parsial yang unik di katalog (mis. UNL40K28) dilengkapi otomatis
  * lalu detailnya ditampilkan untuk dikonfirmasi, tidak langsung dibeli.
  */
-async function handleSelectPackage(chatId, rawCode) {
+async function handleSelectPackage(ctx, rawCode) {
+  const chatId = ctx.chatId;
   const code = normalizeSkuInput(rawCode);
   if (!code) {
     await sendMessage(
@@ -1004,9 +1140,9 @@ async function handleSelectPackage(chatId, rawCode) {
     );
     return;
   }
-  const sess = await ensureSession(chatId);
+  const sess = await ensureSession(ctx);
   if (!sess) return;
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   const seed = catalog.byCode(code);
   let pkg = st.catalog ? st.catalog.get(code) : null;
   let note = null;
@@ -1030,18 +1166,24 @@ async function handleSelectPackage(chatId, rawCode) {
           );
           return;
         }
-        await sendSkuNotFound(chatId, code);
+        await sendSkuNotFound(ctx, code);
         return;
       }
     }
   }
-  await showPackageDetail(chatId, sess, pkg, note);
+  await showPackageDetail(ctx, sess, pkg, note);
 }
 
-async function handleBuyPulsaConfirm(chatId) {
-  const st = stateFor(chatId);
+async function handleBuyPulsaConfirm(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
+  if (adminGateBlocked(ctx, st.pkg)) {
+    st.pkg = null;
+    await sendAdminGate(ctx);
+    return;
+  }
   if (!st.pkg) {
-    await showMenu(chatId, 'Tidak ada paket yang dipilih.');
+    await showMenu(ctx, 'Tidak ada paket yang dipilih.');
     return;
   }
   const pkg = st.pkg;
@@ -1059,10 +1201,11 @@ async function handleBuyPulsaConfirm(chatId) {
   );
 }
 
-async function reportAfterBuy(chatId, headline) {
+async function reportAfterBuy(ctx, headline) {
+  const chatId = ctx.chatId;
   const lines = [headline];
   try {
-    const sess = await getSession();
+    const sess = await getSession(ctx);
     const after = await sf.getAccount(sess.sessionId, sess.mdn);
     lines.push(
       '',
@@ -1075,17 +1218,23 @@ async function reportAfterBuy(chatId, headline) {
   await sendMessage(chatId, lines.join('\n'), { reply_markup: backToMenuKeyboard() });
 }
 
-async function handleConfirmPulsa(chatId) {
-  const st = stateFor(chatId);
+async function handleConfirmPulsa(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
+  if (adminGateBlocked(ctx, st.pkg)) {
+    st.pkg = null;
+    await sendAdminGate(ctx);
+    return;
+  }
   if (!st.pkg) {
-    await showMenu(chatId, 'Tidak ada paket yang dipilih.');
+    await showMenu(ctx, 'Tidak ada paket yang dipilih.');
     return;
   }
   if (st.busy) return; // cegah tap ganda membeli dua kali
   st.busy = true;
   const pkg = st.pkg;
   try {
-    const sess = await ensureSession(chatId);
+    const sess = await ensureSession(ctx);
     if (!sess) return;
     const account = await sf.getAccount(sess.sessionId, sess.mdn);
     if (account.balance < pkg.price) {
@@ -1101,7 +1250,7 @@ async function handleConfirmPulsa(chatId) {
     st.pkg = null;
     const rawText = result.raw ? `\n\nRespons Smartfren:\n${truncate(JSON.stringify(result.raw), 1200)}` : '';
     if (result.success) {
-      await reportAfterBuy(chatId, `Berhasil. ${result.message || 'Paket aktif.'}${rawText}`);
+      await reportAfterBuy(ctx, `Berhasil. ${result.message || 'Paket aktif.'}${rawText}`);
     } else {
       await sendMessage(chatId, `Gagal menembak paket: ${result.message}${rawText}`, {
         reply_markup: backToMenuKeyboard(),
@@ -1112,8 +1261,9 @@ async function handleConfirmPulsa(chatId) {
   }
 }
 
-async function pollQris(chatId, order) {
-  const st = stateFor(chatId);
+async function pollQris(ctx, order) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   const token = Symbol('qris');
   st.qrisToken = token;
   let deadline = Date.now() + 5 * 60 * 1000;
@@ -1125,13 +1275,13 @@ async function pollQris(chatId, order) {
     await sleep(5000);
     let status;
     try {
-      const sess = await getSession();
+      const sess = await getSession(ctx);
       status = await sf.getPaymentStatus(sess.sessionId, order.reference);
     } catch {
       continue; // coba lagi sampai batas waktu
     }
     if (status === 'paid') {
-      await reportAfterBuy(chatId, 'Pembayaran QRIS berhasil. Paket sudah ditembak.');
+      await reportAfterBuy(ctx, 'Pembayaran QRIS berhasil. Paket sudah ditembak.');
       return;
     }
     if (status === 'failed' || status === 'expired') {
@@ -1152,17 +1302,23 @@ async function pollQris(chatId, order) {
   }
 }
 
-async function handleBuyQris(chatId) {
-  const st = stateFor(chatId);
+async function handleBuyQris(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
+  if (adminGateBlocked(ctx, st.pkg)) {
+    st.pkg = null;
+    await sendAdminGate(ctx);
+    return;
+  }
   if (!st.pkg) {
-    await showMenu(chatId, 'Tidak ada paket yang dipilih.');
+    await showMenu(ctx, 'Tidak ada paket yang dipilih.');
     return;
   }
   if (st.busy) return;
   st.busy = true;
   const pkg = st.pkg;
   try {
-    const sess = await ensureSession(chatId);
+    const sess = await ensureSession(ctx);
     if (!sess) return;
     await sendMessage(chatId, 'Membuat QRIS...');
     const account = await sf.getAccount(sess.sessionId, sess.mdn);
@@ -1209,7 +1365,7 @@ async function handleBuyQris(chatId) {
       .filter(Boolean)
       .join('\n');
     await sendQrPhoto(chatId, order.qrImage, caption);
-    pollQris(chatId, order).catch((err) => console.error('pollQris error:', err.message));
+    pollQris(ctx, order).catch((err) => console.error('pollQris error:', err.message));
   } finally {
     st.busy = false;
   }
@@ -1217,12 +1373,13 @@ async function handleBuyQris(chatId) {
 
 /* ---------------- poin, klaim harian, riwayat ---------------- */
 
-async function handlePoin(chatId, page = 1, categoryId = null) {
-  const sess = await ensureSession(chatId);
+async function handlePoin(ctx, page = 1, categoryId = null) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengambil SmartPoin dan katalog hadiah...');
   const data = await sf.getRewards(sess.sessionId, { page, pageSize: PAGE_SIZE, categoryId });
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   st.rewardCat = categoryId;
   const lines = [
     `SmartPoin: ${data.pointsLabel}${data.tier ? ` (level ${data.tier})` : ''}`,
@@ -1256,12 +1413,13 @@ async function handlePoin(chatId, page = 1, categoryId = null) {
   await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
 }
 
-async function handleRewardDetail(chatId, id) {
-  const sess = await ensureSession(chatId);
+async function handleRewardDetail(ctx, id) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengambil detail hadiah...');
   const detail = await sf.getRewardDetail(sess.sessionId, id);
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   st.reward = detail;
   const lines = [
     detail.name,
@@ -1283,11 +1441,12 @@ async function handleRewardDetail(chatId, id) {
   await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
 }
 
-async function handleRewardConfirm(chatId, id) {
-  const st = stateFor(chatId);
+async function handleRewardConfirm(ctx, id) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   const detail = st.reward;
   if (!detail || detail.id !== id) {
-    await handleRewardDetail(chatId, id);
+    await handleRewardDetail(ctx, id);
     return;
   }
   await sendMessage(
@@ -1304,12 +1463,13 @@ async function handleRewardConfirm(chatId, id) {
   );
 }
 
-async function handleRewardGo(chatId, id) {
-  const st = stateFor(chatId);
+async function handleRewardGo(ctx, id) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   if (st.busy) return;
   st.busy = true;
   try {
-    const sess = await ensureSession(chatId);
+    const sess = await ensureSession(ctx);
     if (!sess) return;
     await sendMessage(chatId, 'Menukar poin...');
     const result = await sf.redeemReward(sess.sessionId, id);
@@ -1342,29 +1502,34 @@ function dailyLines(daily) {
   return lines;
 }
 
-function dailyOpts(sess) {
-  const saved = store.load();
+function dailyOpts(ctx, sess) {
+  const saved = loadSaved(ctx);
   return {
     mdn: sess.mdn,
     refreshToken: saved && saved.refreshToken ? saved.refreshToken : null,
     onRefreshed(login) {
-      sessionCache = {
+      const refreshed = {
         sessionId: login.sessionId,
         childSessionId: login.childSessionId || null,
         sessionExp: login.sessionExp,
         mdn: sf.normalizeMdn(login.mdn || sess.mdn),
       };
-      if (login.refreshToken) store.save({ mdn: sessionCache.mdn, refreshToken: login.refreshToken });
+      sessionCaches.set(String(ctx.userId), refreshed);
+      if (login.refreshToken) {
+        saveSaved(ctx, { mdn: refreshed.mdn, refreshToken: login.refreshToken });
+      }
     },
   };
 }
 
-async function handleKlaim(chatId) {
-  const sess = await ensureSession(chatId);
+async function handleKlaim(ctx) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
   await sendMessage(chatId, 'Mengecek klaim poin harian...');
-  const daily = await sf.getDailyCheckIn(sess.sessionId, dailyOpts(sess));
-  const summary = await sf.getPointSummary((sessionCache && sessionCache.sessionId) || sess.sessionId).catch(() => null);
+  const daily = await sf.getDailyCheckIn(sess.sessionId, dailyOpts(ctx, sess));
+  const cachedSess = sessionCaches.get(String(ctx.userId));
+  const summary = await sf.getPointSummary((cachedSess && cachedSess.sessionId) || sess.sessionId).catch(() => null);
   const lines = dailyLines(daily);
   if (summary) lines.splice(2, 0, `SmartPoin: ${summary.pointsLabel}${summary.tier ? ` (level ${summary.tier})` : ''}`, '');
   const rows = [];
@@ -1378,15 +1543,16 @@ async function handleKlaim(chatId) {
   await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
 }
 
-async function handleKlaimGo(chatId) {
-  const st = stateFor(chatId);
+async function handleKlaimGo(ctx) {
+  const chatId = ctx.chatId;
+  const st = stateFor(ctx.userId);
   if (st.busy) return;
   st.busy = true;
   try {
-    const sess = await ensureSession(chatId);
+    const sess = await ensureSession(ctx);
     if (!sess) return;
     await sendMessage(chatId, 'Mengklaim poin harian...');
-    const result = await sf.claimDailyCheckIn(sess.sessionId, dailyOpts(sess));
+    const result = await sf.claimDailyCheckIn(sess.sessionId, dailyOpts(ctx, sess));
     const lines = [result.message];
     if (result.pointsRemaining !== null) lines.push(`SmartPoin sekarang: ${sf.pointsLabel(result.pointsRemaining)}`);
     await sendMessage(chatId, lines.join('\n'), {
@@ -1409,10 +1575,11 @@ const HISTORY_FILTERS = [
   ['poin', 'Poin'],
 ];
 
-async function handleRiwayat(chatId, filter = 'semua', page = 0) {
-  const sess = await ensureSession(chatId);
+async function handleRiwayat(ctx, filter = 'semua', page = 0) {
+  const chatId = ctx.chatId;
+  const sess = await ensureSession(ctx);
   if (!sess) return;
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   if (!st.history) {
     await sendMessage(chatId, 'Mengambil riwayat transaksi...');
     st.history = await sf.getHistory(sess.sessionId);
@@ -1446,59 +1613,82 @@ async function handleRiwayat(chatId, filter = 'semua', page = 0) {
 /* ---------------- routing update ---------------- */
 
 async function handleMessage(msg) {
-  if (!msg || !msg.from) return;
-  if (String(msg.from.id) !== OWNER_ID) {
-    // Non-owner: alur aktivasi pembeli yang sedang jalan (nomor/OTP)
-    // didahulukan; teks lain dari pembeli yang sudah disetujui ditawari
-    // tombol aktivasi; sisanya instruksi / kirim bukti biaya admin.
-    // Tanpa menu apa pun.
-    if (await buyer.handleMessage(msg)) return;
-    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
-    if (!hasPhoto && (await buyer.offerActivation(msg.chat.id, msg.from.id))) return;
-    await adminFee.handleNonOwnerMessage(msg);
+  if (!msg || !msg.from || !msg.chat) return;
+  const ctx = { chatId: msg.chat.id, userId: msg.from.id };
+  const chatId = ctx.chatId;
+  // Login OTP dan sesi nomor hanya aman di chat pribadi; di grup sesi
+  // per pengguna juga tidak bisa dipisahkan dengan aman.
+  if (msg.chat.type && msg.chat.type !== 'private') {
+    await sendMessage(
+      chatId,
+      'Bot ini dipakai lewat chat pribadi ya. Buka chat pribadi dengan bot ini lalu ketik /start.',
+    );
     return;
   }
-  const chatId = msg.chat.id;
+  if (!isOwnerCtx(ctx)) {
+    // Pengguna biasa: alur aktivasi pembeli yang sedang jalan
+    // (nomor/OTP paket khusus admin) didahulukan, foto selalu masuk
+    // alur bukti biaya admin, sisanya menu yang sama seperti owner
+    // dengan sesi nomornya sendiri.
+    if (await buyer.handleMessage(msg)) return;
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    if (hasPhoto) {
+      await adminFee.handleNonOwnerMessage(msg);
+      return;
+    }
+  }
   const text = (msg.text || '').trim();
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (cmd === '/start') {
       st.step = null;
-      await showMenu(chatId, null, { welcome: true });
+      await showMenu(ctx, null, { welcome: true });
     } else if (cmd === '/menu') {
       st.step = null;
-      await showMenu(chatId);
+      await showMenu(ctx);
     } else if (cmd === '/batal') {
       st.step = null;
       st.pkg = null;
       st.search = null;
-      await showMenu(chatId, 'Dibatalkan.');
+      await showMenu(ctx, 'Dibatalkan.');
     } else if (cmd === '/cek') {
-      await handleCek(chatId);
+      await handleCek(ctx);
     } else if (cmd === '/poin') {
-      await handlePoin(chatId);
+      await handlePoin(ctx);
     } else if (cmd === '/klaim') {
-      await handleKlaim(chatId);
+      await handleKlaim(ctx);
     } else if (cmd === '/riwayat') {
-      stateFor(chatId).history = null;
-      await handleRiwayat(chatId);
+      stateFor(ctx.userId).history = null;
+      await handleRiwayat(ctx);
     } else if (cmd === '/tembak') {
-      await handleTembak(chatId);
+      await handleTembak(ctx);
     } else if (cmd === '/login') {
-      await startLogin(chatId);
+      await startLogin(ctx);
     } else if (cmd === '/logout' || cmd === '/keluar') {
       st.step = null;
-      await handleLogoutConfirm(chatId);
+      await handleLogoutConfirm(ctx);
+    } else if (cmd === '/bukti') {
+      st.step = null;
+      await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
+        reply_markup: backToMenuKeyboard(),
+      });
     } else if (cmd === '/bantuan' || cmd === '/help') {
-      await handleBantuan(chatId);
+      await handleBantuan(ctx);
     } else {
-      await showMenu(chatId, 'Perintah tidak dikenal.');
+      await showMenu(ctx, 'Perintah tidak dikenal.');
     }
     return;
   }
+  if (!isOwnerCtx(ctx) && !st.step && /\bAP-[A-Z0-9]{6}\b/i.test(text)) {
+    // Kode order dikirim sebagai teks: arahkan ke kirim foto bukti.
+    await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
+      reply_markup: backToMenuKeyboard(),
+    });
+    return;
+  }
   if (st.step === 'await_mdn' || st.step === 'await_otp') {
-    await handleLoginInput(chatId, text);
+    await handleLoginInput(ctx, text);
     return;
   }
   if (st.step === 'await_sku') {
@@ -1507,14 +1697,14 @@ async function handleMessage(msg) {
       await sendMessage(chatId, 'Kode SKU kosong. Ketik /tembak untuk memilih paket.');
       return;
     }
-    await handleSelectPackage(chatId, text);
+    await handleSelectPackage(ctx, text);
     return;
   }
   if (st.step === 'await_search') {
-    await handleSearchInput(chatId, text);
+    await handleSearchInput(ctx, text);
     return;
   }
-  await showMenu(chatId);
+  await showMenu(ctx);
 }
 
 async function handleCallback(cb) {
@@ -1531,16 +1721,21 @@ async function handleCallback(cb) {
     await buyer.handleCallback(cb);
     return;
   }
-  if (String(cb.from.id) !== OWNER_ID) {
+  // Tombol menu berlaku untuk owner dan pengguna biasa; yang khusus
+  // owner hanya fee: (Setujui/Tolak) di atas, dan buy1: divalidasi
+  // kepemilikan ordernya di buyer.js.
+  const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
+  const ctx = { chatId, userId: cb.from.id };
+  const chatType = cb.message && cb.message.chat ? cb.message.chat.type : null;
+  if (chatType && chatType !== 'private') {
     await tg('answerCallbackQuery', {
       callback_query_id: cb.id,
-      text: 'Tombol ini hanya untuk admin.',
+      text: 'Bot ini dipakai lewat chat pribadi.',
       show_alert: true,
     }).catch(() => {});
     return;
   }
-  const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
-  const st = stateFor(chatId);
+  const st = stateFor(ctx.userId);
   try {
     if (data === 'pulsa_kurang' || data === 'pulsa_na') {
       await tg('answerCallbackQuery', {
@@ -1557,58 +1752,63 @@ async function handleCallback(cb) {
     let m;
     if (data === 'menu') {
       st.step = null;
-      await showMenu(chatId);
+      await showMenu(ctx);
     } else if (data === 'cek') {
-      await handleCek(chatId);
+      await handleCek(ctx);
     } else if (data === 'tembak') {
       st.step = null;
-      await handleTembak(chatId);
+      await handleTembak(ctx);
     } else if (data === 'paket_aktif') {
-      await handlePaketAktif(chatId);
+      await handlePaketAktif(ctx);
     } else if (data === 'poin' || (m = data.match(/^poin:(\d+):(\d+)$/))) {
-      await handlePoin(chatId, m ? Number(m[1]) : 1, m && Number(m[2]) ? Number(m[2]) : null);
+      await handlePoin(ctx, m ? Number(m[1]) : 1, m && Number(m[2]) ? Number(m[2]) : null);
     } else if ((m = data.match(/^rw:(\d+)$/))) {
-      await handleRewardDetail(chatId, Number(m[1]));
+      await handleRewardDetail(ctx, Number(m[1]));
     } else if ((m = data.match(/^rwok:(\d+)$/))) {
-      await handleRewardConfirm(chatId, Number(m[1]));
+      await handleRewardConfirm(ctx, Number(m[1]));
     } else if ((m = data.match(/^rwgo:(\d+)$/))) {
-      await handleRewardGo(chatId, Number(m[1]));
+      await handleRewardGo(ctx, Number(m[1]));
     } else if (data === 'klaim') {
-      await handleKlaim(chatId);
+      await handleKlaim(ctx);
     } else if (data === 'klaimgo') {
-      await handleKlaimGo(chatId);
+      await handleKlaimGo(ctx);
     } else if (data === 'riwayat' || (m = data.match(/^rw2:(semua|paket|pulsa|poin):(\d+)$/))) {
       if (data === 'riwayat') st.history = null;
-      await handleRiwayat(chatId, m ? m[1] : 'semua', m ? Number(m[2]) : 0);
+      await handleRiwayat(ctx, m ? m[1] : 'semua', m ? Number(m[2]) : 0);
     } else if (data === 'login') {
-      await startLogin(chatId);
+      await startLogin(ctx);
     } else if (data === 'logout') {
       st.step = null;
-      await handleLogoutConfirm(chatId);
+      await handleLogoutConfirm(ctx);
     } else if (data === 'logout_go') {
-      await handleLogout(chatId);
+      await handleLogout(ctx);
+    } else if (data === 'bukti') {
+      st.step = null;
+      await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
+        reply_markup: backToMenuKeyboard(),
+      });
     } else if (data === 'bantuan') {
-      await handleBantuan(chatId);
+      await handleBantuan(ctx);
     } else if (data === 't:noop') {
       // indikator halaman, tidak melakukan apa-apa
     } else if ((m = data.match(/^t:unl:(\d+)$/))) {
-      await handleUnlimited(chatId, Number(m[1]));
+      await handleUnlimited(ctx, Number(m[1]));
     } else if (data === 't:hot' || (m = data.match(/^t:hot:(\d+)$/))) {
-      await handleHot(chatId, m ? Number(m[1]) : 0);
+      await handleHot(ctx, m ? Number(m[1]) : 0);
     } else if (data === 't:cats') {
-      await handleCategories(chatId);
+      await handleCategories(ctx);
     } else if ((m = data.match(/^t:cat:(\d+)$/))) {
-      await handleSubcategories(chatId, Number(m[1]));
+      await handleSubcategories(ctx, Number(m[1]));
     } else if ((m = data.match(/^t:sub:(\d+):(\d+):(\d+)$/))) {
-      await handleSubList(chatId, Number(m[1]), Number(m[2]), Number(m[3]));
+      await handleSubList(ctx, Number(m[1]), Number(m[2]), Number(m[3]));
     } else if (data === 't:search') {
-      await handleSearchPrompt(chatId);
+      await handleSearchPrompt(ctx);
     } else if ((m = data.match(/^t:sres:(\d+)$/))) {
-      await showSearchResults(chatId, Number(m[1]));
+      await showSearchResults(ctx, Number(m[1]));
     } else if (data === 't:live') {
-      await handleLive(chatId);
+      await handleLive(ctx);
     } else if ((m = data.match(/^t:sku:(\d+)$/))) {
-      await handleSelectSeedSku(chatId, Number(m[1]));
+      await handleSelectSeedSku(ctx, Number(m[1]));
     } else if (data === 'sku_input') {
       st.step = 'await_sku';
       await sendMessage(
@@ -1616,18 +1816,18 @@ async function handleCallback(cb) {
         'Ketik kode SKU paketnya, atau tempel link checkout yang ada parameter code-nya (contoh: arkaelpaket.us.ci/?code=UNL40K28D5G_CLM).\nKetik /batal untuk membatalkan.',
       );
     } else if (data.startsWith('pkg:')) {
-      await handleSelectPackage(chatId, data.slice(4));
+      await handleSelectPackage(ctx, data.slice(4));
     } else if (data === 'buy_pulsa') {
-      await handleBuyPulsaConfirm(chatId);
+      await handleBuyPulsaConfirm(ctx);
     } else if (data === 'confirm_pulsa') {
-      await handleConfirmPulsa(chatId);
+      await handleConfirmPulsa(ctx);
     } else if (data === 'buy_qris') {
-      await handleBuyQris(chatId);
+      await handleBuyQris(ctx);
     } else if (data === 'batal') {
       st.step = null;
       st.pkg = null;
       st.search = null;
-      await showMenu(chatId, 'Dibatalkan.');
+      await showMenu(ctx, 'Dibatalkan.');
     } else {
       await sendMessage(chatId, 'Tombol itu sudah tidak berlaku.', {
         reply_markup: backToMenuKeyboard(),
@@ -1651,16 +1851,10 @@ async function handleUpdate(update) {
       : update.callback_query && update.callback_query.message
         ? update.callback_query.message.chat.id
         : null;
-    const fromId = update.message
-      ? update.message.from && update.message.from.id
-      : update.callback_query && update.callback_query.from
-        ? update.callback_query.from.id
-        : null;
     if (chatId) {
-      // Keyboard menu hanya untuk owner; non-owner cukup pesan gagal.
-      const extra =
-        String(fromId) === OWNER_ID ? { reply_markup: backToMenuKeyboard() } : {};
-      await sendMessage(chatId, `Gagal: ${err.message}`, extra).catch(() => {});
+      await sendMessage(chatId, `Gagal: ${err.message}`, {
+        reply_markup: backToMenuKeyboard(),
+      }).catch(() => {});
     }
   }
 }
