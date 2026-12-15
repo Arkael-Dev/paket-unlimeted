@@ -275,9 +275,15 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
     {
       status: 400,
       json: {
-        code: 400,
-        reason: 'Bad Request',
-        message: 'Client authentication failed code=code-secret-9 Bearer token-secret-9 client_secret=rahasia-9',
+        code: 'TOKEN_DITOLAK',
+        message: 'Bad Request',
+        detail: {
+          code: 'DETAIL_DARI_SERVER',
+          message:
+            'Penyebab dari server untuk 6281234567890 code=code-secret-9 ' +
+            'Bearer token-secret-9 client_secret=rahasia-9 otp 123456',
+          access_token: 'token-secret-9',
+        },
       },
     },
   ];
@@ -300,12 +306,16 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
     (err) => {
       assert.equal(err.code, 'OTP_CONSUMED');
       assert.match(err.message, /tahap ambil token \(HTTP 400\)/);
-      assert.match(err.message, /Client authentication failed/);
-      assert.match(err.message, /Bad Request/);
-      assert.match(err.message, /field server: code,reason,message/);
+      assert.match(err.message, /kode: TOKEN_DITOLAK/);
+      assert.match(err.message, /pesan: Bad Request/);
+      assert.match(err.message, /detail: kode: DETAIL_DARI_SERVER; pesan: Penyebab dari server/);
+      assert.match(err.message, /field server: code,message,detail/);
       assert.match(err.message, /authorize HTTP 302, code ada panjang 13/);
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
-      assert.doesNotMatch(err.message, /code-secret-9|token-secret-9|rahasia-9|123456|auth-secret-9/);
+      assert.doesNotMatch(
+        err.message,
+        /code-secret-9|token-secret-9|rahasia-9|123456|auth-secret-9|6281234567890/,
+      );
       return true;
     },
   );

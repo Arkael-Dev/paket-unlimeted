@@ -132,14 +132,43 @@ function encodeOAuthParams(params) {
     .join('&');
 }
 
+function serverDetailValue(value, depth = 0) {
+  if (value === undefined || value === null || depth > 2) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value).trim();
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => serverDetailValue(item, depth + 1))
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index)
+      .join(', ');
+  }
+  if (typeof value === 'object') {
+    // Hanya field diagnostik yang dikenal. Jangan dump objek server
+    // apa adanya karena bisa membawa token, code, atau nomor.
+    return [
+      ['error', value.error],
+      ['error_description', value.error_description],
+      ['kode', value.code],
+      ['pesan', value.message],
+      ['detail', value.detail],
+      ['reason', value.reason],
+    ]
+      .map(([label, item]) => {
+        const text = serverDetailValue(item, depth + 1);
+        return text ? `${label}: ${text}` : '';
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  return '';
+}
+
 function safeServerDetail(source, sensitive = []) {
   let value = '';
   if (source && typeof source === 'object') {
-    value = [source.error, source.error_description, source.message, source.reason]
-      .filter((item) => item !== undefined && item !== null && String(item).trim())
-      .map((item) => String(item).trim())
-      .filter((item, index, all) => all.indexOf(item) === index)
-      .join(': ');
+    value = serverDetailValue(source);
   } else if (source) {
     value = String(source);
   }
@@ -150,9 +179,13 @@ function safeServerDetail(source, sensitive = []) {
   }
   value = value
     .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [dirahasiakan]')
-    .replace(/\b(client_secret|access_token|id_token|tokenId|authId|code|otp)=([^&\s]+)/gi, '$1=[dirahasiakan]')
-    .replace(/\b(client_secret|access_token|id_token|tokenId|authId|code|otp)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[dirahasiakan]');
-  return value.slice(0, 180);
+    .replace(
+      /(["']?\b(?:client_secret|access_token|id_token|refresh_token|tokenId|authId|code|otp)["']?\s*[:=]\s*["']?)[^&\s"',;]+/gi,
+      '$1[dirahasiakan]',
+    )
+    .replace(/(?:\+?62|0)8(?:[\s-]?\d){7,12}\b/g, '[nomor dirahasiakan]')
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[dirahasiakan]');
+  return value.slice(0, 320);
 }
 
 function stageError(stage, status, source, sensitive, code, diag = '') {
