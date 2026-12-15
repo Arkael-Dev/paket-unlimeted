@@ -126,6 +126,7 @@ async function fetchJson(url, spec = {}) {
       : typeof spec.body === 'string'
         ? spec.body
         : JSON.stringify(spec.body);
+  if (body === undefined) delete headers['Content-Type'];
   let response;
   try {
     response = await fetch(url, {
@@ -946,12 +947,13 @@ function normalizeDaily(root) {
 async function dailyRequest(session, method) {
   const res = await fetchJson(`${HOSTS.engine}/v3/treasurehunt/check-in`, {
     method,
-    headers: { Authorization: `Bearer ${session}`, sessionId: session },
+    headers: { Authorization: `Bearer ${session}`, sessionId: session, 'Accept-Language': LANG },
+    body: method === 'POST' ? {} : undefined,
   });
   const status = pick(res.json, 'status');
   const code = pick(res.json, 'code');
   const bad = (v) => v !== undefined && v !== null && !OK_POINT_STATUSES.includes(String(v).toLowerCase());
-  if (!res.ok || bad(status) || bad(code)) {
+  if (!res.ok || bad(status) || (method === 'POST' && bad(code))) {
     throw new Error(rewardMessage(res.json, 'Check-in harian gagal. Coba lagi.'));
   }
   return res.json;
