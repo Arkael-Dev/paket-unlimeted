@@ -8,7 +8,7 @@
  */
 
 /** SKU yang hanya boleh dilihat & dibeli admin. Sama seperti di web. */
-const ADMIN_ONLY_SKUS = ['UNL40K28D5G_CLM', 'UNL50K28D5G_CLM'];
+const ADMIN_ONLY_SKUS = ['UNL40K28D5G_CLM', 'UNL45K28D5G_CLM', 'UNL50K28D5G_CLM', 'UNL55K28D5G_CLM', 'UNL60K28D5G_CLM', 'UNL65K28D5G_CLM', 'UNL70K28D5G_CLM', 'UNL75K28D5G_CLM', 'UNL80K28D5G_CLM', 'UNL85K28D5G_CLM'];
 
 function isAdminOnlyCode(code) {
   const wanted = String(code || '').trim().toUpperCase();
