@@ -509,7 +509,7 @@ async function handleLoginInput(chatId, text) {
       );
       return;
     }
-    const mdn = login.mdn || st.mdn;
+    const mdn = sf.normalizeMdn(login.mdn || st.mdn);
     store.save({ mdn, refreshToken: login.refreshToken });
     sessionCache = { sessionId: login.sessionId, childSessionId: login.childSessionId || null, sessionExp: login.sessionExp, mdn };
     st.step = null;
@@ -835,7 +835,7 @@ function seedFallbackPkg(seed) {
     description: '',
     benefits: [],
     tncUrl: null,
-    recurring: false,
+    recurring: Boolean(seed.recurring),
     productType: seed.packType && seed.packType !== '0' ? seed.packType : 'PACKAGE',
     purchaseModes: seed.purchaseModes,
   };
@@ -950,7 +950,7 @@ async function handleSelectSeedSku(chatId, index, extraNote) {
       description: live.description || '',
       benefits: Array.isArray(live.benefits) ? live.benefits : [],
       tncUrl: live.tncUrl || null,
-      recurring: Boolean(live.recurring),
+      recurring: Boolean(live.recurring || seed.recurring),
       productType: live.productType || 'PACKAGE',
       purchaseModes: seed.purchaseModes,
     };
@@ -1011,11 +1011,11 @@ async function handleSelectPackage(chatId, rawCode) {
   let pkg = st.catalog ? st.catalog.get(code) : null;
   let note = null;
   if (pkg) {
-    if (seed) pkg = { ...pkg, purchaseModes: seed.purchaseModes };
+    if (seed) pkg = { ...pkg, purchaseModes: seed.purchaseModes, recurring: Boolean(pkg.recurring || seed.recurring) };
   } else {
     try {
       const live = await sf.getPackageDetail(sess.sessionId, code);
-      pkg = seed ? { ...live, purchaseModes: seed.purchaseModes } : live;
+      pkg = seed ? { ...live, purchaseModes: seed.purchaseModes, recurring: Boolean(live.recurring || seed.recurring) } : live;
     } catch (err) {
       if (seed && catalog.isBuyable(seed)) {
         pkg = seedFallbackPkg(seed);
@@ -1342,14 +1342,29 @@ function dailyLines(daily) {
   return lines;
 }
 
+function dailyOpts(sess) {
+  const saved = store.load();
+  return {
+    mdn: sess.mdn,
+    refreshToken: saved && saved.refreshToken ? saved.refreshToken : null,
+    onRefreshed(login) {
+      sessionCache = {
+        sessionId: login.sessionId,
+        childSessionId: login.childSessionId || null,
+        sessionExp: login.sessionExp,
+        mdn: sf.normalizeMdn(login.mdn || sess.mdn),
+      };
+      if (login.refreshToken) store.save({ mdn: sessionCache.mdn, refreshToken: login.refreshToken });
+    },
+  };
+}
+
 async function handleKlaim(chatId) {
   const sess = await ensureSession(chatId);
   if (!sess) return;
   await sendMessage(chatId, 'Mengecek klaim poin harian...');
-  const [daily, summary] = await Promise.all([
-    sf.getDailyCheckIn(sess.sessionId, { mdn: sess.mdn, childSessionId: sess.childSessionId }),
-    sf.getPointSummary(sess.sessionId).catch(() => null),
-  ]);
+  const daily = await sf.getDailyCheckIn(sess.sessionId, dailyOpts(sess));
+  const summary = await sf.getPointSummary((sessionCache && sessionCache.sessionId) || sess.sessionId).catch(() => null);
   const lines = dailyLines(daily);
   if (summary) lines.splice(2, 0, `SmartPoin: ${summary.pointsLabel}${summary.tier ? ` (level ${summary.tier})` : ''}`, '');
   const rows = [];
@@ -1371,7 +1386,7 @@ async function handleKlaimGo(chatId) {
     const sess = await ensureSession(chatId);
     if (!sess) return;
     await sendMessage(chatId, 'Mengklaim poin harian...');
-    const result = await sf.claimDailyCheckIn(sess.sessionId, { mdn: sess.mdn, childSessionId: sess.childSessionId });
+    const result = await sf.claimDailyCheckIn(sess.sessionId, dailyOpts(sess));
     const lines = [result.message];
     if (result.pointsRemaining !== null) lines.push(`SmartPoin sekarang: ${sf.pointsLabel(result.pointsRemaining)}`);
     await sendMessage(chatId, lines.join('\n'), {
