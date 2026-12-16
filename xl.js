@@ -272,19 +272,21 @@ async function getQuota(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/packages/quota-details', {
     is_enterprise: false,
     lang: 'en',
+    family_member_id: '',
   }, sessions, userId);
-  const data = (res && res.data) || res || {};
-  const quotas = data.quotas || data.packages || data.quota_details || [];
-  const items = (Array.isArray(quotas) ? quotas : []).map((q) => {
-    const rem = q.remaining_quota ?? q.remaining ?? q.quota_remaining;
-    const remaining = q.remaining_display
-      || (typeof rem === 'number' ? `${(rem / (1024 * 1024 * 1024)).toFixed(2)} GB` : String(rem || '0 MB'));
-    return {
-      name: q.name || q.group_name || q.quota_name || 'Kuota Internet XL',
-      remaining,
-      validUntil: q.expired_date || q.validity || '',
-    };
-  });
+  console.error(`[xl] quota res=${JSON.stringify(res).slice(0, 600)}`);
+  const quotas = (res && res.data && res.data.quotas) || [];
+  const items = [];
+  for (const q of quotas) {
+    const benefits = q.benefits || [];
+    if (!benefits.length) items.push({ name: q.name || q.group_name || 'Kuota XL', remaining: '0 MB', validUntil: q.expired_date || '' });
+    for (const b of benefits) {
+      const rem = Number(b.remaining || 0);
+      const total = Number(b.total || 0);
+      const fmt = (n) => n >= 1024 * 1024 * 1024 ? `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB` : n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(0)} MB` : `${n} B`;
+      items.push({ name: b.name || q.name || 'Kuota XL', remaining: total ? `${fmt(rem)} / ${fmt(total)}` : fmt(rem), validUntil: q.expired_date || '' });
+    }
+  }
   return { items, raw: res };
 }
 
