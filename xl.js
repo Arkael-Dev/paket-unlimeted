@@ -999,7 +999,7 @@ function createXlSessionsStore(options = {}) {
   };
 }
 
-/* ---------------- handler bot (khusus owner, untuk tes) ---------------- */
+/* ---------------- handler bot (semua pengguna, login chat pribadi) ---------------- */
 
 function createXlHandler(deps) {
   const { ownerId, sendMessage, sendPhoto, answerCallback, sessions, formatRp } = deps;
@@ -1038,9 +1038,8 @@ function createXlHandler(deps) {
   }
 
   async function showMenu(ctx) {
-    if (!isOwner(ctx.userId)) return false;
     const session = sessions.get(ctx.userId);
-    const lines = ['XL (tes owner)'];
+    const lines = ['XL'];
     if (session) lines.push(`Sudah login: ${session.phone}`);
     else lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
     const rows = [];
@@ -1767,7 +1766,6 @@ function createXlHandler(deps) {
 
   async function handleMessage(msg) {
     if (!msg || !msg.from || !msg.chat) return false;
-    if (!isOwner(msg.from.id)) return false;
     if (msg.chat.type && msg.chat.type !== 'private') return false;
     const text = (msg.text || '').trim();
     if (!text || text.startsWith('/')) return false;
@@ -1871,9 +1869,9 @@ function createXlHandler(deps) {
       chatId: cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id,
       userId: cb.from.id,
     };
-    if (!isOwner(ctx.userId)) {
+    if (cb.message && cb.message.chat && cb.message.chat.type && cb.message.chat.type !== 'private') {
       if (typeof answerCallback === 'function') {
-        await answerCallback(cb.id, 'XL masih tes khusus owner.', true).catch(() => {});
+        await answerCallback(cb.id, 'XL hanya di chat pribadi bot, bukan di grup.', true).catch(() => {});
       }
       return true;
     }

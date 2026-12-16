@@ -412,8 +412,8 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
       [{ text: 'Keluar Login Smartfren', callback_data: 'logout' }],
     );
   }
+  rows.push([{ text: 'XL', callback_data: 'xl:menu' }]);
   if (isOwner) {
-    rows.push([{ text: 'XL (Tes Owner)', callback_data: 'xl:menu' }]);
     rows.push([{ text: 'Pengguna Bot', callback_data: 'dev:users' }]);
   }
   return { inline_keyboard: rows };
@@ -432,7 +432,7 @@ async function showMenu(ctx, prefix, options = {}) {
   lines.push(
     saved && saved.mdn
       ? `Nomor terhubung: ${saved.mdn}`
-      : 'Pilih operator: Smartfren.',
+      : 'Pilih operator: Smartfren atau XL.',
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
@@ -1704,9 +1704,7 @@ async function handleMessage(msg) {
       await handleTembak(ctx);
     } else if (cmd === '/xl') {
       st.step = null;
-      /* XL masih tes khusus owner, pengguna lain belum bisa. */
-      if (isOwnerCtx(ctx)) await xl.showMenu(ctx);
-      else await showMenu(ctx);
+      await xl.showMenu(ctx);
     } else if (cmd === '/login') {
       await startLogin(ctx);
     } else if (cmd === '/logout' || cmd === '/keluar') {
@@ -1724,8 +1722,8 @@ async function handleMessage(msg) {
     }
     return;
   }
-  /* Input alur XL (nomor, OTP, nomor wallet) khusus owner. */
-  if (isOwnerCtx(ctx) && await xl.handleMessage(msg)) return;
+  /* Input alur XL (nomor, OTP, nomor wallet), chat pribadi saja. */
+  if (await xl.handleMessage(msg)) return;
   if (!isOwnerCtx(ctx) && !st.step && /\bAP-[A-Z0-9]{6}\b/i.test(text)) {
     // Kode order dikirim sebagai teks: arahkan ke kirim foto bukti.
     await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {

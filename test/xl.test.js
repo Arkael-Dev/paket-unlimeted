@@ -47,7 +47,7 @@ test('sesi XL terenkripsi per Telegram ID', () => {
   assert.equal(store.get(111), null);
 });
 
-test('handler XL khusus owner, pengguna lain ditolak', async () => {
+test('handler XL terbuka untuk semua pengguna di chat pribadi', async () => {
   const sent = [];
   const answers = [];
   const sessions = {
@@ -62,23 +62,24 @@ test('handler XL khusus owner, pengguna lain ditolak', async () => {
     sessions,
     formatRp: (n) => `Rp${n}`,
   });
-  assert.equal(handler.isOwner(111), true);
-  assert.equal(handler.isOwner(222), false);
-  assert.equal(await handler.showMenu({ chatId: 222, userId: 222 }), false);
-  assert.equal(sent.length, 0);
+  assert.equal(await handler.showMenu({ chatId: 222, userId: 222 }), true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Belum login/);
   const handled = await handler.handleCallback({
     id: 'cb1',
     from: { id: 222 },
     data: 'xl:menu',
-    message: { chat: { id: 222 } },
+    message: { chat: { id: 222, type: 'private' } },
   });
   assert.equal(handled, true);
-  assert.equal(answers[0].alert, true);
-  assert.equal(sent.length, 0);
-  const messageHandled = await handler.handleMessage({
+  assert.equal(sent.length, 2);
+  const groupHandled = await handler.handleCallback({
+    id: 'cb2',
     from: { id: 222 },
-    chat: { id: 222, type: 'private' },
-    text: '087731992088',
+    data: 'xl:menu',
+    message: { chat: { id: -100, type: 'supergroup' } },
   });
-  assert.equal(messageHandled, false);
+  assert.equal(groupHandled, true);
+  assert.equal(answers.at(-1).alert, true);
+  assert.equal(sent.length, 2);
 });
