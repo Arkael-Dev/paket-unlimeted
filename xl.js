@@ -656,7 +656,7 @@ function createXlHandler(deps) {
       if (!session) { await showMenu(ctx); return true; }
       try {
         if (data === 'xl:family') {
-          const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list', { is_enterprise: false, subs_type: 'PREPAID', lang: 'en' }, sessions, ctx.userId);
+          const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list', { is_enterprise: false, substype: 'PREPAID', lang: 'en' }, sessions, ctx.userId);
           const fams = (res && res.data && res.data.results) || [];
           console.error(`[xl] family jumlah=${fams.length} res=${JSON.stringify(res).slice(0, 400)}`);
           await sendMessage(ctx.chatId, fams.length ? fams.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.name || f.id}`).join('\n') : 'Family List kosong dari server.');
