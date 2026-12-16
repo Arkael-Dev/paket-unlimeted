@@ -294,6 +294,7 @@ async function getSegments(session, sessions, userId) {
     is_enterprise: false,
     lang: 'en',
   }, sessions, userId);
+  console.error(`[xl] segments raw=${JSON.stringify(res)}`);
   const segments = (res && res.data && res.data.store_segments) || [];
   return { segments: Array.isArray(segments) ? segments : [], raw: res };
 }
