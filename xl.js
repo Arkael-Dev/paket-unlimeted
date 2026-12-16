@@ -656,10 +656,11 @@ function createXlHandler(deps) {
       if (!session) { await showMenu(ctx); return true; }
       try {
         if (data === 'xl:family') {
-          const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list', { is_enterprise: false, substype: 'PREPAID', text_search: '', lang: 'en' }, sessions, ctx.userId);
-          const fams = (res && res.data && res.data.results) || [];
-          console.error(`[xl] family jumlah=${fams.length} res=${JSON.stringify(res).slice(0, 400)}`);
-          await sendMessage(ctx.chatId, fams.length ? fams.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.name || f.id}`).join('\n') : 'Family List kosong dari server.');
+          const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: 'Internet', lang: 'en' }, sessions, ctx.userId);
+          const items = (res && res.data && (res.data.results_price_only || [])) || [];
+          const fams = [...new Set(items.map((i) => i.family_name).filter(Boolean))];
+          console.error(`[xl] family dari store jumlah=${fams.length}`);
+          await sendMessage(ctx.chatId, fams.length ? fams.map((f, i) => `${i + 1}. ${f}`).join('\n') : 'Family List kosong dari server.');
         } else if (data === 'xl:hot') {
           const hot = JSON.parse(fs.readFileSync(path.join(__dirname, 'xl-hot.json'), 'utf8'));
           const items = [...(hot.hot || []), ...(hot.bundles || [])];
