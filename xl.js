@@ -574,14 +574,18 @@ async function unsubscribe(session, sessions, userId, quota) {
 /* ---------------- profil, saldo, kuota, poin, riwayat, notifikasi ---------------- */
 
 async function getProfile(session, sessions, userId) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
   const res = await apiRequest(session, 'api/v8/profile', {
     access_token: session.accessToken,
     app_version: APP_VERSION,
     is_enterprise: false,
     lang: 'id',
   }, sessions, userId);
-  const data = (res && res.data) || {};
-  return data.profile || {};
+    const data = (res && res.data) || {};
+    if (data.profile && Object.keys(data.profile).length) return data.profile;
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return {};
 }
 
 async function getBalance(session, sessions, userId) {
@@ -1069,12 +1073,12 @@ function createXlHandler(deps) {
   /* Detail paket fork (ui/package/details.py): summary, benefit, addon,
    * T&C, lalu opsi beli pulsa/e-wallet/QRIS, redeem khusus
    * REDEEM_VOUCHER, bookmark hanya bila option_order != -1. */
-  async function showDetail(ctx, optionCode, { optionOrder = -1, isEnterprise = false } = {}) {
+  async function showDetail(ctx, optionCode, { optionOrder = -1, isEnterprise = false, familyCode = '', variantCode = '' } = {}) {
     const session = requireSession(ctx);
     if (!session) { await showMenu(ctx); return; }
     const st = stateFor(ctx.userId);
     try {
-      const pkg = await getPackage(session, sessions, ctx.userId, optionCode);
+      const pkg = await getPackage(session, sessions, ctx.userId, optionCode, familyCode, variantCode);
       const opt = pkg.package_option || {};
       const fam = pkg.package_family || {};
       const variant = (pkg.package_detail_variant && typeof pkg.package_detail_variant === 'object')
@@ -1141,8 +1145,7 @@ function createXlHandler(deps) {
           lines.push(`- ${code}${val && val.name ? ` - ${val.name}` : ''}`);
         }
       }
-      const tnc = stripHtml(opt.tnc || '');
-      if (tnc) lines.push('', 'Syarat & Ketentuan:', tnc.slice(0, 1000));
+      detail.tnc = stripHtml(opt.tnc || '');
       const rows = [
         [{ text: 'Beli Pulsa', callback_data: 'xl:buy:BALANCE' }],
         [{ text: 'Beli E-Wallet', callback_data: 'xl:buy:EWALLET' }],
@@ -1152,6 +1155,9 @@ function createXlHandler(deps) {
         rows.push([{ text: 'Ambil Bonus (Bounty)', callback_data: 'xl:bounty' }]);
         rows.push([{ text: 'Kirim Bonus (Allotment)', callback_data: 'xl:allotment' }]);
         rows.push([{ text: 'Beli Poin (Loyalty)', callback_data: 'xl:loyalty' }]);
+      }
+      if (detail.tnc) {
+        rows.push([{ text: 'Syarat & Ketentuan', callback_data: 'xl:tnc' }]);
       }
       if (optionOrder !== -1) {
         rows.push([{ text: 'Simpan Paket', callback_data: 'xl:savebm' }]);
@@ -1952,7 +1958,14 @@ function createXlHandler(deps) {
       } else if (data.startsWith('xl:storepkg:')) {
         const pkg = (st.storeItems || [])[Number(data.slice('xl:storepkg:'.length))];
         if (!pkg || !pkg.package_option_code) await showStore(ctx, st.storePage || 0);
-        else await showDetail(ctx, pkg.package_option_code, { isEnterprise: false });
+        else {
+          console.error(`[xl] toko item keys=${Object.keys(pkg).join(',')} title=${pkg.title || pkg.package_name || pkg.name || ''} price=${pkg.discounted_price ?? pkg.price ?? ''}`);
+          await showDetail(ctx, pkg.package_option_code, {
+            isEnterprise: false,
+            familyCode: pkg.package_family_code || pkg.family_code || '',
+            variantCode: pkg.package_variant_code || pkg.variant_code || '',
+          });
+        }
       } else if (data === 'xl:redeemables') {
         await showRedeemables(ctx);
       } else if (data.startsWith('xl:red:')) {
@@ -2009,6 +2022,15 @@ function createXlHandler(deps) {
             saveBookmarks(ctx.userId, items);
           }
           await send(ctx, exists ? 'Paket sudah tersimpan.' : 'Paket disimpan.', [menuRow()]);
+        }
+      } else if (data === 'xl:tnc') {
+        const tnc = (st.detail && st.detail.tnc) || '';
+        if (!tnc) await send(ctx, 'Tidak ada Syarat & Ketentuan untuk paket ini.', [menuRow()]);
+        else {
+          for (let i = 0; i < tnc.length; i += 3500) {
+            const last = i + 3500 >= tnc.length;
+            await send(ctx, tnc.slice(i, i + 3500), last ? [menuRow()] : undefined);
+          }
         }
       } else if (data === 'xl:buy:BALANCE' || data === 'xl:buy:QRIS') {
         await confirmBuy(ctx, data.slice('xl:buy:'.length));

@@ -458,7 +458,7 @@ async function showMenu(ctx, prefix, options = {}) {
       await sendWelcomePhoto(chatId, text, extra);
       return;
     } catch (err) {
-      console.error(`Gagal mengirim gambar welcome: ${err.message}`);
+      if (err.code !== 'ENOENT') console.error(`Gagal mengirim gambar welcome: ${err.message}`);
     }
   }
   await sendMessage(chatId, text, extra);
