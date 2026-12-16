@@ -208,7 +208,7 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
       json: null,
       location:
         'https://my.telkomsel.com/web/callback?code=code-9&iss=' +
-        encodeURIComponent('https://ciam.telkomsel.com/am/am/oauth2/tsel/mytelkomsel/web') +
+        encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web') +
         '&client_id=' + encodeURIComponent('e7126474617aa39eb9e484233c9b0649'),
     },
     { status: 200, json: { access_token: 'access-9', id_token: 'id-9' } },
@@ -277,51 +277,35 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(authorizeReq.init.headers.Origin, undefined);
   assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
 
-  // Token exchange kombinasi Basic: client auth hanya header
-  // Authorization Basic; body hanya grant_type, code, redirect_uri.
+  // Token exchange konstruksi web non-PKCE: parameter query,
+  // body kosong, client lama + secret, Origin + cookie sesi,
+  // tanpa Basic dan tanpa code_verifier. Endpoint jalur lama,
+  // bukan jalur issuer (WAF HTTP 432).
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.origin, 'https://ciam.telkomsel.com');
-  assert.equal(tokenUrl.pathname, '/am/am/oauth2/tsel/mytelkomsel/web/access_token');
-  assert.equal(tokenUrl.search, '');
+  assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.match(tokenReq.init.headers.Authorization, /^Basic [A-Za-z0-9+/]+={0,2}$/);
-  const basicDecoded = Buffer.from(
-    tokenReq.init.headers.Authorization.slice('Basic '.length),
-    'base64',
-  ).toString('utf8');
-  assert.equal(basicDecoded.startsWith(`${otpClientId}:`), true);
-  assert.ok(basicDecoded.length > otpClientId.length + 1);
+  assert.equal(tokenReq.init.body, '');
+  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
+  assert.equal(tokenUrl.searchParams.get('client_id'), otpClientId);
+  assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
+  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
+  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
+  assert.equal(tokenUrl.searchParams.has('code_verifier'), false);
+  assert.equal(tokenReq.init.headers.Authorization, undefined);
+  assert.equal(tokenReq.init.headers['Am-Clientid'], undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal(tokenReq.init.headers['Content-Length'], undefined);
-  assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
-  assert.equal(
-    tokenReq.init.headers.Cookie,
-    'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
-  );
-  assert.equal(tokenReq.init.headers.Origin, undefined);
+  assert.equal(tokenReq.init.headers['Content-Length'], '0');
+  assert.equal(tokenReq.init.headers.Origin, 'https://my.telkomsel.com');
+  assert.equal(tokenReq.init.headers.Cookie, 'amlbcookie=abc; iPlanetDirectoryPro=tok-9');
   assert.equal(tokenReq.init.headers.Referer, authorizeReq.init.headers.Referer);
   assert.equal(tokenReq.init.headers['User-Agent'], authorizeReq.init.headers['User-Agent']);
   assert.equal(tokenReq.init.headers.Accept, authorizeReq.init.headers.Accept);
   assert.equal(
     tokenReq.init.headers['Accept-Language'],
     authorizeReq.init.headers['Accept-Language'],
-  );
-  assert.ok(tokenReq.init.headers.Referer);
-  assert.ok(tokenReq.init.headers['User-Agent']);
-  assert.ok(tokenReq.init.body.length > 0);
-  const tokenBody = new URLSearchParams(tokenReq.init.body);
-  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
-  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenBody.get('code'), 'code-9');
-  assert.equal(tokenBody.has('client_id'), false);
-  assert.equal(tokenBody.has('client_secret'), false);
-  assert.equal(tokenBody.has('response_type'), false);
-  assert.equal(tokenBody.has('code_verifier'), false);
-  assert.equal(tokenBody.has('code_challenge'), false);
-  assert.deepEqual(
-    [...tokenBody.keys()].sort(),
-    ['code', 'grant_type', 'redirect_uri'],
   );
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
@@ -365,7 +349,7 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       }
       const next = responses.shift();
       const location = next.location
-        ? `${next.location}&iss=${encodeURIComponent('https://ciam.telkomsel.com/am/am/oauth2/tsel/mytelkomsel/web')}` +
+        ? `${next.location}&iss=${encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web')}` +
           `&client_id=${encodeURIComponent(otpClientId)}`
         : '';
       return {
@@ -392,7 +376,7 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
       assert.match(
         err.message,
-        /client callback cocok, iss cocok \(aktual: ciam\.telkomsel\.com\/am\/am\/oauth2\/tsel\/mytelkomsel\/web\), redirect persis/,
+        /client callback cocok, iss cocok \(aktual: am\/am\/oauth2\/tsel\/mytelkomsel\/web\), redirect persis/,
       );
       assert.match(err.message, /query callback: code,iss,client_id/);
       assert.equal(err.message.includes(otpClientId), false);

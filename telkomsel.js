@@ -26,8 +26,11 @@ const { detectOperator, normalizePhone } = require('./operator');
 
 const CIAM_BASE = 'https://ciam.telkomsel.com';
 const CIAM_REALM = 'tsel';
-const OAUTH_ISSUER_PATH = '/am/am/oauth2/tsel/mytelkomsel/web';
-const TOKEN_ENDPOINT_PATH = `${OAUTH_ISSUER_PATH}/access_token`;
+// Issuer callback live berbentuk https://am/am/oauth2/... (host
+// 'am'), bukan host CIAM. Jalur issuer sebagai endpoint token
+// terbukti ditolak WAF HTTP 432, jadi konstanta ini hanya untuk
+// cek iss; endpoint token tetap jalur lama /iam/v1/...
+const OAUTH_ISSUER = 'https://am/am/oauth2/tsel/mytelkomsel/web';
 const LOGIN_ORIGIN = 'https://my.telkomsel.com';
 const API_BASE = 'https://tdw.telkomsel.com';
 const REDIRECT_URI = 'https://my.telkomsel.com/web/callback';
@@ -462,7 +465,7 @@ function createTelkomselProvider(options = {}) {
       locationPath = loc.pathname;
       locationKeys = [...loc.searchParams.keys()].filter((k) => /^[A-Za-z_]+$/.test(k));
       callbackClientMatch = loc.searchParams.get('client_id') === CLIENT_ID;
-      const expectedIss = `${CIAM_BASE}${OAUTH_ISSUER_PATH}`;
+      const expectedIss = OAUTH_ISSUER;
       const iss = loc.searchParams.get('iss') || '';
       callbackIssMatch = iss === expectedIss || iss === `${expectedIss}/`;
       // Host+path iss aktual saja (tanpa query) supaya perbedaan
@@ -485,16 +488,6 @@ function createTelkomselProvider(options = {}) {
       `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    // Token exchange kombinasi Basic: client auth hanya di header
-    // Authorization Basic. Body form hanya grant_type, code, dan
-    // redirect_uri; tanpa client_id/client_secret/response_type di
-    // body maupun query. Content-Length dihitung http client.
-    const tokenParams = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: REDIRECT_URI,
-    });
-    const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
     if (!callbackIssMatch) {
       throw stageError(
         'authorize',
@@ -505,18 +498,32 @@ function createTelkomselProvider(options = {}) {
         diag,
       );
     }
-    // Endpoint token berada di bawah issuer callback MyTelkomsel.
-    // Header token disamakan dengan authorize (tanpa Origin).
+    // Konstruksi access_token web non-PKCE dari bundle: parameter
+    // di query string, body kosong, client lama + secret ikut,
+    // tanpa code_verifier dan tanpa Authorization Basic. Header
+    // browser web membawa Origin/Referer; cookie sesi yang sama
+    // dengan authorize ikut supaya code terikat sesi yang sama.
+    // Kombinasi query+Origin+cookie ini belum pernah dites live;
+    // query tanpa cookie dan Basic+body sudah gagal errorCode 4001,
+    // endpoint jalur issuer ditolak WAF HTTP 432.
+    const tokenParams = encodeOAuthParams({
+      grant_type: 'authorization_code',
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+      redirect_uri: REDIRECT_URI,
+      code,
+      response_type: 'code',
+    });
     const token = await rawRequest(
-      `${CIAM_BASE}${TOKEN_ENDPOINT_PATH}`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
       {
         method: 'POST',
-        headers: {
-          ...authorizeHeaders,
-          Authorization: `Basic ${basicAuth}`,
+        headers: browserHeaders({
+          Cookie: sessionCookie,
           'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: tokenParams.toString(),
+          'Content-Length': '0',
+        }),
+        body: '',
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
