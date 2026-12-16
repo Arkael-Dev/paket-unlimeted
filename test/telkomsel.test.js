@@ -324,14 +324,22 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       },
     },
   ];
+  let otpClientId = '';
   const provider = createTelkomselProvider({
-    fetch: async () => {
+    fetch: async (url, init) => {
+      if (!otpClientId && init.headers['Am-Clientid']) {
+        otpClientId = init.headers['Am-Clientid'];
+      }
       const next = responses.shift();
+      const location = next.location
+        ? `${next.location}&iss=${encodeURIComponent('https://ciam.telkomsel.com/iam/v1/oauth2/realms/tsel')}` +
+          `&client_id=${encodeURIComponent(otpClientId)}`
+        : '';
       return {
         status: next.status,
         text: async () => (next.json ? JSON.stringify(next.json) : ''),
         headers: {
-          get: (name) => (name === 'location' ? next.location || '' : ''),
+          get: (name) => (name === 'location' ? location : ''),
           getSetCookie: () => next.cookies || [],
         },
       };
@@ -349,6 +357,9 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /field server: code,message,detail/);
       assert.match(err.message, /authorize HTTP 302, code ada panjang 13/);
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
+      assert.match(err.message, /client callback cocok, iss cocok, redirect persis/);
+      assert.match(err.message, /query callback: code,iss,client_id/);
+      assert.equal(err.message.includes(otpClientId), false);
       assert.doesNotMatch(
         err.message,
         /code-secret-9|token-secret-9|rahasia-9|123456|auth-secret-9|6281234567890/,

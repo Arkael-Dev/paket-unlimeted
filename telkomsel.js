@@ -451,16 +451,27 @@ function createTelkomselProvider(options = {}) {
     // Diagnostik aman (tanpa nilai sensitif) untuk tes live berikut.
     let locationPath = '';
     let locationKeys = [];
+    let callbackClientMatch = false;
+    let callbackIssMatch = false;
+    let callbackRedirectMatch = false;
     try {
       const loc = new URL(authorize.location);
       locationPath = loc.pathname;
       locationKeys = [...loc.searchParams.keys()].filter((k) => /^[A-Za-z_]+$/.test(k));
+      callbackClientMatch = loc.searchParams.get('client_id') === CLIENT_ID;
+      const expectedIss = `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}`;
+      const iss = loc.searchParams.get('iss') || '';
+      callbackIssMatch = iss === expectedIss || iss === `${expectedIss}/`;
+      callbackRedirectMatch = `${loc.origin}${loc.pathname}` === REDIRECT_URI;
     } catch { locationPath = ''; }
     const diag =
       `diag: authorize HTTP ${authorize.status}, code ada panjang ${code.length}, ` +
       `cookie amlb ${pending.cookie ? 'ada' : 'tidak'}, ` +
       `cookie sesi ${cookieValue(res.setCookies, 'iPlanetDirectoryPro') ? 'dari server' : 'dari tokenId'}, ` +
       `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
+      `client callback ${callbackClientMatch ? 'cocok' : 'tidak cocok'}, ` +
+      `iss ${callbackIssMatch ? 'cocok' : 'tidak cocok'}, ` +
+      `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
     // Token exchange: parameter di body form urlencoded, bukan
