@@ -317,7 +317,7 @@ async function searchPackages(session, keyword, sessions, userId) {
   const packages = [];
   const seen = new Set();
   for (const item of list) {
-    const id = item.action_param || item.package_option_code || item.id;
+    const id = item.package_option_code || item.id;
     if (!id || seen.has(id)) continue;
     seen.add(id);
     packages.push({
@@ -431,12 +431,13 @@ function encryptedField() {
 }
 
 async function settleBalance(session, detail, sessions, userId, method = 'BALANCE') {
+  await apiRequest(session, 'misc/api/v8/utility/intercept-page', { is_enterprise: false, lang: 'en', package_option_code: detail.id }, sessions, userId).catch(() => null);
   const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, userId);
   if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
   const tokenPayment = pm.data.token_payment;
   const ts = Number(pm.data.timestamp);
   const items = [{ item_code: detail.id, product_type: '', item_price: detail.price, item_name: detail.name, tax: 0, token_confirmation: detail.tokenConfirmation }];
-  const payload = { total_discount: 0, is_enterprise: false, payment_token: '', token_payment: tokenPayment, activated_autobuy_code: '', cc_payment_type: '', is_myxl_wallet: false, pin: '', ewallet_promo_id: '', members: [], total_fee: 0, fingerprint: '', autobuy_threshold_setting: { label: '', type: '', value: 0 }, is_use_point: false, lang: 'en', payment_method: method, timestamp: ts, points_gained: 0, can_trigger_rating: false, akrab_members: [], akrab_parent_alias: '', referral_unique_code: '', coupon: '', payment_for: 'BUY_PACKAGE', with_upsell: false, topup_number: '', stage_token: '', authentication_id: '', encrypted_payment_token: encryptedField(), token: '', token_confirmation: '', access_token: session.accessToken, wallet_number: '', encrypted_authentication_id: encryptedField(), additional_data: { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', akrab_m2m_group_id: 'false', spend_limit_amount: 0, is_spend_limit: false, mission_id: '', tax: 0, quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, is_akrab_m2m: false, balance_type: 'PREPAID_BALANCE', has_bonus: false, discount_promo: 0 }, total_amount: detail.price, is_using_autobuy: false, items };
+  const payload = method === 'BALANCE' ? { total_discount: 0, is_enterprise: false, payment_token: '', token_payment: tokenPayment, activated_autobuy_code: '', cc_payment_type: '', is_myxl_wallet: false, pin: '', ewallet_promo_id: '', members: [], total_fee: 0, fingerprint: '', autobuy_threshold_setting: { label: '', type: '', value: 0 }, is_use_point: false, lang: 'en', payment_method: method, timestamp: ts, points_gained: 0, can_trigger_rating: false, akrab_members: [], akrab_parent_alias: '', referral_unique_code: '', coupon: '', payment_for: 'BUY_PACKAGE', with_upsell: false, topup_number: '', stage_token: '', authentication_id: '', encrypted_payment_token: encryptedField(), token: '', token_confirmation: '', access_token: session.accessToken, wallet_number: '', encrypted_authentication_id: encryptedField(), additional_data: { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', akrab_m2m_group_id: 'false', spend_limit_amount: 0, is_spend_limit: false, mission_id: '', tax: 0, quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, is_akrab_m2m: false, balance_type: 'PREPAID_BALANCE', has_bonus: false, discount_promo: 0 }, total_amount: detail.price, is_using_autobuy: false, items } : { akrab: { akrab_members: [], akrab_parent_alias: '', members: [] }, can_trigger_rating: false, total_discount: 0, coupon: '', payment_for: 'BUY_PACKAGE', topup_number: '', stage_token: '', is_enterprise: false, autobuy: { is_using_autobuy: false, activated_autobuy_code: '', autobuy_threshold_setting: { label: '', type: '', value: 0 } }, access_token: session.accessToken, is_myxl_wallet: false, wallet_number: '', additional_data: method === 'QRIS' ? { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', spend_limit_amount: 0, is_spend_limit: false, tax: 0, benefit_type: '', quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, has_bonus: false, discount_promo: 0 } : {}, total_amount: detail.price, total_fee: 0, is_use_point: false, lang: 'en', items, verification_token: tokenPayment, payment_method: method, timestamp: ts };
   const pathName = method === 'QRIS' ? 'payments/api/v8/settlement-multipayment/qris' : method === 'BALANCE' ? 'payments/api/v8/settlement-multipayment' : 'payments/api/v8/settlement-multipayment/ewallet';
   const key = `${X_API_BASE_SECRET};${ts}#ae-hei_9Tee6he+Ik3Gais5=;POST;${pathName};${ts}`;
   const msg = `${session.accessToken};${tokenPayment};${ts};BUY_PACKAGE;${method};${detail.id};`;
@@ -681,7 +682,7 @@ function createXlHandler(deps) {
         const all = (res && res.data && (res.data.results_price_only || [])) || [];
         const items = all.filter((i) => /unlimited/i.test(`${i.title} ${i.family_name}`) && !/call|nelpon|voice/i.test(i.title));
         console.error(`[xl] unlimited jumlah=${items.length} dari=${all.length}`);
-        st.catalog = items.map((i) => ({ id: String(i.action_param || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
+        st.catalog = items.map((i) => ({ id: String(i.package_option_code || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
         const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
         rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
         await sendMessage(ctx.chatId, (items.length ? items.slice(0, 15).map((i, n) => `${n + 1}. ${i.title} - ${fmtRp(i.discounted_price || i.price)}`).join('\n') : 'Paket Unlimited kosong dari server.') + '\n\nDari Paket HOT fork: Unlimited Turbo, Pros Champion 20GB + Unlimited, Shopeefood 12GB + Unlimited. Buka menu Paket HOT.', { reply_markup: { inline_keyboard: rows } });
@@ -757,7 +758,7 @@ function createXlHandler(deps) {
       const fam = st.families && st.families[Number(data.slice('xl:fam:'.length))];
       const items = (st.familyItems || []).filter((i) => i.family_name === fam);
       if (!fam || !items.length) { await sendMessage(ctx.chatId, 'Family tidak ketemu. Buka Family List lagi.'); await showMenu(ctx); return true; }
-      st.catalog = items.map((i) => ({ id: String(i.action_param || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
+      st.catalog = items.map((i) => ({ id: String(i.package_option_code || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
       const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
       rows.push([{ text: 'Family List', callback_data: 'xl:family' }]);
       await sendMessage(ctx.chatId, `${fam}\nTekan paket untuk detail.`, { reply_markup: { inline_keyboard: rows } });
@@ -773,7 +774,8 @@ function createXlHandler(deps) {
       try {
         const detail = st.lastDetail && st.lastDetail.id ? st.lastDetail : await packageDetail(session, pkg.id, sessions, ctx.userId);
         if (!detail.tokenConfirmation) throw new Error('token_confirmation kosong, detail paket belum lengkap dari server.');
-        const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, ctx.userId);
+        await apiRequest(session, 'misc/api/v8/utility/intercept-page', { is_enterprise: false, lang: 'en', package_option_code: detail.id }, sessions, userId).catch(() => null);
+  const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, ctx.userId);
         console.error(`[xl] payment-methods res=${JSON.stringify(pm).slice(0, 400)}`);
         if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
         const settled = await settleBalance(session, detail, sessions, ctx.userId);
@@ -807,7 +809,14 @@ function createXlHandler(deps) {
       if (!session || !h) { await sendMessage(ctx.chatId, 'Paket HOT tidak ketemu. Buka Paket HOT lagi.'); await showMenu(ctx); return true; }
       try {
         const famCode = h.family_code || (h.items && h.items[0] && h.items[0].family_code) || '';
-        const res = await apiRequest(session, 'api/v8/xl-stores/options/list', { is_show_tagging_tab: true, is_dedicated_event: true, is_transaction_routine: false, migration_type: 'NONE', package_family_code: famCode, is_autobuy: false, is_enterprise: false, is_pdlp: true, referral_code: '', is_migration: false, lang: 'en' }, sessions, ctx.userId);
+        let res = null;
+        for (const mt of ['NONE', 'PRE_TO_PRIOH', 'PRIOH_TO_PRIO', 'PRIO_TO_PRIOH']) {
+          for (const ie of [false, true]) {
+            res = await apiRequest(session, 'api/v8/xl-stores/options/list', { is_show_tagging_tab: true, is_dedicated_event: true, is_transaction_routine: false, migration_type: mt, package_family_code: famCode, is_autobuy: false, is_enterprise: ie, is_pdlp: true, referral_code: '', is_migration: false, lang: 'en' }, sessions, ctx.userId);
+            if (res && res.status === 'SUCCESS' && res.data && res.data.package_family && res.data.package_family.name) break;
+          }
+          if (res && res.status === 'SUCCESS' && res.data && res.data.package_family && res.data.package_family.name) break;
+        }
         console.error(`[xl] hot family res=${JSON.stringify(res).slice(0, 400)}`);
         const variants = (res && res.data && res.data.package_variants) || [];
         const opts = variants.flatMap((v) => (v.package_options || []).map((o) => ({ id: o.package_option_code, name: `${v.name} - ${o.name}`, price: Number(o.price || 0), quota: '', validity: '' })));
