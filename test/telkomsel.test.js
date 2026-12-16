@@ -222,13 +222,9 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const provider = createTelkomselProvider({ fetch: fetchStub });
   const pending = await provider.requestOtp('081234567890');
   assert.equal(requests[0].init.headers['Am-Phonenumber'], '+6281234567890');
-  // PKCE: verifier acak hanya di pending state memori, challenge
-  // adalah SHA-256 base64url dari verifier itu.
-  assert.match(pending.codeVerifier, /^[A-Za-z0-9_-]{67}$/);
-  assert.equal(
-    pending.codeChallenge,
-    crypto.createHash('sha256').update(pending.codeVerifier, 'utf8').digest('base64url'),
-  );
+  // Non-PKCE: pending state tidak membawa verifier/challenge.
+  assert.equal('codeVerifier' in pending, false);
+  assert.equal('codeChallenge' in pending, false);
   const otpClientId = requests[0].init.headers['Am-Clientid'];
   assert.ok(otpClientId.length > 0);
 
@@ -236,9 +232,9 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(session.phone, '6281234567890');
   assert.match(session.accessAuth, /^Bearer /);
   assert.equal('codeVerifier' in session, false);
+  assert.equal('codeChallenge' in session, false);
 
-  // Minta dan submit OTP memakai AM-CLIENTID client lama (bukti
-  // live: client PKCE di tahap ini ditolak errorCode 4001), plus
+  // Minta dan submit OTP memakai AM-CLIENTID client lama, plus
   // callback ketiga TextOutputCallback otp_status INITIAL OTP.
   const submitReq = requests[1];
   assert.equal(submitReq.init.headers['Am-Clientid'], otpClientId);
@@ -255,19 +251,18 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
     ],
   });
 
-  // Authorize: client PKCE + code_challenge S256 selain parameter
-  // lama, membawa amlbcookie + cookie sesi.
+  // Authorize non-PKCE: client lama yang sama, tanpa
+  // code_challenge, membawa amlbcookie + cookie sesi.
   const authorizeReq = requests[2];
   assert.equal(
     authorizeReq.init.headers.Cookie,
     'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
   );
   const authorizeUrl = new URL(authorizeReq.url);
-  const pkceClientId = authorizeUrl.searchParams.get('client_id');
-  assert.ok(pkceClientId.length > 0);
-  assert.notEqual(pkceClientId, otpClientId);
-  assert.equal(authorizeUrl.searchParams.get('code_challenge'), pending.codeChallenge);
-  assert.equal(authorizeUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(authorizeUrl.searchParams.get('client_id'), otpClientId);
+  assert.equal(authorizeUrl.searchParams.has('code_challenge'), false);
+  assert.equal(authorizeUrl.searchParams.has('code_challenge_method'), false);
+  assert.equal(authorizeUrl.searchParams.has('code_verifier'), false);
   assert.equal(authorizeUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
   assert.equal(authorizeUrl.searchParams.get('response_type'), 'code');
   assert.equal(authorizeUrl.searchParams.get('nonce'), 'true');
@@ -275,8 +270,8 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(authorizeReq.init.headers.Origin, undefined);
   assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
 
-  // Token PKCE: parameter di query string, body kosong, tanpa
-  // client_secret, verifier sama dengan pending state.
+  // Token non-PKCE: parameter di query string, body kosong,
+  // client lama + secret, tanpa code_verifier.
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
@@ -288,14 +283,15 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
   assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
   assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenUrl.searchParams.get('client_id'), pkceClientId);
-  assert.equal(tokenUrl.searchParams.get('code_verifier'), pending.codeVerifier);
+  assert.equal(tokenUrl.searchParams.get('client_id'), otpClientId);
+  assert.equal(tokenUrl.searchParams.has('code_verifier'), false);
+  assert.equal(tokenUrl.searchParams.has('code_challenge'), false);
   assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
   assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
-  assert.equal(tokenUrl.searchParams.has('client_secret'), false);
+  assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
   assert.deepEqual(
     [...tokenUrl.searchParams.keys()],
-    ['client_id', 'code', 'code_verifier', 'grant_type', 'redirect_uri', 'response_type'],
+    ['client_id', 'client_secret', 'code', 'grant_type', 'redirect_uri', 'response_type'],
   );
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
@@ -411,18 +407,18 @@ test('encodeOAuthParams seperti url.Values.Encode untuk secret berkarakter khusu
 });
 
 
-test('detail error server menyensor verifier dan challenge PKCE', () => {
+test('detail error server menyensor nilai sensitif', () => {
   const detail = _internals.safeServerDetail(
     {
       code: 'TOKEN_DITOLAK',
       message: 'Bad Request',
-      detail: 'code_verifier=verifier-rahasia-9 code_challenge=challenge-rahasia-9',
+      detail: 'client_secret=secret-rahasia-9 access_token=token-rahasia-9',
     },
-    ['verifier-rahasia-9', 'challenge-rahasia-9'],
+    ['secret-rahasia-9', 'token-rahasia-9'],
   );
   assert.match(detail, /kode: TOKEN_DITOLAK/);
   assert.match(detail, /pesan: Bad Request/);
-  assert.doesNotMatch(detail, /verifier-rahasia-9|challenge-rahasia-9/);
+  assert.doesNotMatch(detail, /secret-rahasia-9|token-rahasia-9/);
 });
 
 test('detail server selalu tampil atau detail kosong', () => {
@@ -456,8 +452,8 @@ test('detail server selalu tampil atau detail kosong', () => {
     _internals.safeServerDetail({
       code: 400,
       message: 'Bad Request',
-      detail: 'code_verifier=verifier-rahasia-9',
+      detail: 'client_secret=secret-rahasia-9',
     }),
-    /verifier-rahasia-9/,
+    /secret-rahasia-9/,
   );
 });

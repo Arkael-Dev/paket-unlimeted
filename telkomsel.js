@@ -36,12 +36,12 @@ const USER_AGENT =
 
 // Identitas klien web MyTelkomsel; wajib ada supaya alur OAuth web
 // diterima server. Nilainya tidak pernah ditampilkan ke pengguna/log.
-// Bukti live 16 Des 06:49: AM-CLIENTID PKCE sejak minta OTP ditolak
-// HTTP 400 errorCode 4001, sedangkan client lama selalu lolos minta
-// dan submit OTP. Jadi authenticate memakai client lama, authorize
-// dan access_token tetap PKCE.
+// Bukti live 16 Des: PKCE penuh gagal minta OTP errorCode 4001;
+// hibrida OTP client lama lolos minta/submit OTP tetapi authorize
+// PKCE gagal HTTP 400 errorCode 4001. Client PKCE ditolak pada
+// kondisi sekarang, jadi semua tahap memakai client lama non-PKCE.
 const CLIENT_ID = 'e7126474617aa39eb9e484233c9b0649';
-const PKCE_CLIENT_ID = '5422828a840345fb84d2e92e29d64425';
+const CLIENT_SECRET = 'P@ssw0rd';
 const PAYLOAD_PASSWORD = 'production';
 
 const MAX_OTP_ATTEMPTS = 3;
@@ -105,16 +105,6 @@ function randomDeviceId() {
   return `${hex(4)}-${hex(2)}-${hex(2)}-${hex(2)}-${hex(6)}`;
 }
 
-function createPkcePair() {
-  // Sama seperti bundle web: verifier dari 50 byte acak base64url,
-  // challenge SHA-256(verifier) base64url (S256).
-  const codeVerifier = crypto.randomBytes(50).toString('base64url');
-  const codeChallenge = crypto
-    .createHash('sha256')
-    .update(codeVerifier, 'utf8')
-    .digest('base64url');
-  return { codeVerifier, codeChallenge };
-}
 
 function cookieValue(setCookies, name) {
   for (const cookie of setCookies || []) {
@@ -207,7 +197,7 @@ function safeServerDetail(source, sensitive = []) {
     value = String(source);
   }
   value = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  for (const secret of [...sensitive]) {
+  for (const secret of [CLIENT_SECRET, ...sensitive]) {
     const needle = String(secret || '');
     if (needle) value = value.split(needle).join('[dirahasiakan]');
   }
@@ -222,7 +212,27 @@ function safeServerDetail(source, sensitive = []) {
   return value.slice(0, 320);
 }
 
+function rawServerBody(source, sensitive = []) {
+  let text = source && typeof source === 'object' ? JSON.stringify(source) : String(source || '');
+  for (const secret of [CLIENT_SECRET, ...sensitive]) {
+    const needle = String(secret || '');
+    if (needle) text = text.split(needle).join('[dirahasiakan]');
+  }
+  return text
+    .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [dirahasiakan]')
+    .replace(
+      /(["']?\b(?:client_secret|code_verifier|code_challenge|access_token|id_token|refresh_token|tokenId|authId|otp)["']?\s*[:=]\s*["']?)[^&\s"',;}]+/gi,
+      '$1[dirahasiakan]',
+    )
+    .replace(/(?:\+?62|0)8(?:[\s-]?\d){7,12}\b/g, '[nomor dirahasiakan]')
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[dirahasiakan]')
+    .slice(0, 2000);
+}
+
 function stageError(stage, status, source, sensitive, code, diag = '') {
+  console.error(
+    `[telkomsel] tahap=${stage} http=${status} body=${rawServerBody(source, sensitive)}`,
+  );
   const detail = safeServerDetail(source, sensitive);
   const fields =
     source && typeof source === 'object' && !Array.isArray(source)
@@ -306,7 +316,6 @@ function createTelkomselProvider(options = {}) {
   async function requestOtp(phone) {
     const normalized = normalizePhone(phone);
     if (!normalized) throw new TelkomselError('Nomor tidak valid.');
-    const { codeVerifier, codeChallenge } = createPkcePair();
     const res = await rawRequest(authenticateUrl, {
       method: 'POST',
       headers: browserHeaders({
@@ -323,8 +332,6 @@ function createTelkomselProvider(options = {}) {
     return {
       phone: normalized,
       authId: String(res.json.authId),
-      codeVerifier,
-      codeChallenge,
       cookie: cookieValue(res.setCookies, 'amlbcookie'),
       expiresAt: Date.now() + LOGIN_STATE_TTL_MS,
     };
@@ -395,15 +402,8 @@ function createTelkomselProvider(options = {}) {
       .filter(Boolean)
       .join('; ');
 
-    const codeChallenge =
-      pending.codeChallenge ||
-      (pending.codeVerifier
-        ? crypto.createHash('sha256').update(pending.codeVerifier, 'utf8').digest('base64url')
-        : '');
     const authorizeParams = encodeOAuthParams({
-      client_id: PKCE_CLIENT_ID,
-      code_challenge: codeChallenge,
-      code_challenge_method: 'S256',
+      client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
       nonce: 'true',
@@ -443,7 +443,7 @@ function createTelkomselProvider(options = {}) {
         'authorize',
         authorize.status,
         authorize.json || locationError || authorize.text,
-        [otp, pending.authId, res.json.tokenId, pending.phone, pending.codeVerifier, codeChallenge],
+        [otp, pending.authId, res.json.tokenId, pending.phone],
         'OTP_CONSUMED',
       );
     }
@@ -463,13 +463,13 @@ function createTelkomselProvider(options = {}) {
       `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    // Jalur PKCE bundle web: parameter access_token di query
-    // string, body kosong, tanpa client_secret. Verifier hanya
-    // hidup di pending state memori sejak request OTP.
+    // Jalur non-PKCE web: parameter access_token di query string,
+    // body kosong, client lama + secret. Detail error server
+    // ditampilkan supaya penolakan token berikutnya terbaca.
     const tokenParams = encodeOAuthParams({
-      client_id: PKCE_CLIENT_ID,
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
       code,
-      code_verifier: pending.codeVerifier || '',
       grant_type: 'authorization_code',
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
@@ -490,7 +490,7 @@ function createTelkomselProvider(options = {}) {
         'ambil token',
         token.status,
         token.json || token.text,
-        [otp, pending.authId, res.json.tokenId, code, pending.phone, pending.codeVerifier, codeChallenge],
+        [otp, pending.authId, res.json.tokenId, code, pending.phone],
         'OTP_CONSUMED',
         diag,
       );
@@ -1394,5 +1394,5 @@ module.exports = {
   createTelkomselSessionsStore,
   createTelkomselHandler,
   TelkomselError,
-  _internals: { encryptPayload, authHeaderValues, evpBytesToKey, parsePrice, stripHtml, encodeOAuthParams, createPkcePair, safeServerDetail },
+  _internals: { encryptPayload, authHeaderValues, evpBytesToKey, parsePrice, stripHtml, encodeOAuthParams, safeServerDetail },
 };
