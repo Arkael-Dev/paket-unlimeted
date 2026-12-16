@@ -309,6 +309,7 @@ async function searchPackages(session, keyword, sessions, userId) {
     text_search: keyword && keyword.trim() ? keyword.trim() : 'Internet',
     lang: 'en',
   }, sessions, userId);
+  console.error(`[xl] detail res=${JSON.stringify(res).slice(0, 600)}`);
   const data = (res && res.data) || {};
   const list = [...(data.results || []), ...(data.results_price_only || [])];
   const packages = [];
@@ -343,6 +344,7 @@ async function packageDetail(session, packageId, sessions, userId) {
     package_family_code: '',
     package_variant_code: '',
   }, sessions, userId);
+  console.error(`[xl] detail res=${JSON.stringify(res).slice(0, 600)}`);
   const data = (res && res.data) || {};
   const opt = data.package_option || {};
   const fam = data.package_family || {};
