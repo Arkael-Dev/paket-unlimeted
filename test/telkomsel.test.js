@@ -203,7 +203,13 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const responses = [
     { status: 200, json: { authId: 'auth-9' }, cookies: ['amlbcookie=abc; Path=/'] },
     { status: 200, json: { tokenId: 'tok-9' }, cookies: [] },
-    { status: 302, json: null, location: 'https://my.telkomsel.com/web/callback?code=code-9' },
+    {
+      status: 302,
+      json: null,
+      location:
+        'https://my.telkomsel.com/web/callback?code=code-9&iss=' +
+        encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web'),
+    },
     { status: 200, json: { access_token: 'access-9', id_token: 'id-9' } },
     { status: 200, json: { status: '00000', data: { orderid: 'ORD9', iseligible: 'true' } } },
   ];
@@ -274,7 +280,8 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   // Authorization Basic; body hanya grant_type, code, redirect_uri.
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
-  assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
+  assert.equal(tokenUrl.origin, 'https://ciam.telkomsel.com');
+  assert.equal(tokenUrl.pathname, '/am/oauth2/tsel/mytelkomsel/web/access_token');
   assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
   assert.match(tokenReq.init.headers.Authorization, /^Basic [A-Za-z0-9+/]+={0,2}$/);
