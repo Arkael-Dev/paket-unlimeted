@@ -208,6 +208,7 @@ async function apiRequest(session, pathName, body = {}, sessions, userId) {
   const res = await fetch(`${BASE_URL}/${pathName}`, {
     method: 'POST',
     headers: {
+      host: 'api.myxl.xlaxiata.co.id',
       'Content-Type': 'application/json; charset=utf-8',
       'x-api-key': API_KEY,
       authorization: `Bearer ${session.idToken}`,
