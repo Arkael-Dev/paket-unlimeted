@@ -275,7 +275,9 @@ async function refreshSession(session) {
     }
   }
   if (res.status === 200 && data.id_token && !data.error) return mergeTokens(session, data);
-  console.error(`[xl] tahap=refresh http=${res.status}`);
+  /* Fork get_new_token: 400 selain Session not active = gagal,
+   * refresh token tidak valid/kedaluwarsa, harus login lagi. */
+  console.error(`[xl] tahap=refresh http=${res.status} error=${data.error || ''} error_description=${data.error_description || ''}`);
   return null;
 }
 
@@ -336,16 +338,21 @@ async function postEncrypted(session, pathName, payload, xSignatureOverride = nu
   return raw;
 }
 
-/* send_api_request + rotasi token 300 detik (core/session.py). */
+/* send_api_request + rotasi token 300 detik (core/session.py fork:
+ * get_active_user memperbarui token dulu sebelum API dipanggil;
+ * kalau refresh gagal, fork berhenti dan minta login lagi, tidak
+ * memanggil API dengan id_token lama yang sudah kedaluwarsa). */
 async function apiRequest(session, pathName, payload, sessions, userId) {
   let current = session;
-  if (sessions && userId && current.updatedAt
-      && Date.now() - Date.parse(current.updatedAt) > 300000) {
+  const stale = !current.updatedAt
+    || Date.now() - Date.parse(current.updatedAt) > 300000;
+  if (sessions && userId && stale) {
     const refreshed = await refreshSession(current).catch(() => null);
-    if (refreshed) {
-      sessions.set(userId, refreshed);
-      current = refreshed;
+    if (!refreshed) {
+      throw new Error('Sesi XL kedaluwarsa. Tekan Keluar Login XL, lalu Login XL lagi dengan OTP baru.');
     }
+    sessions.set(userId, refreshed);
+    current = refreshed;
   }
   return postEncrypted(current, pathName, payload);
 }
