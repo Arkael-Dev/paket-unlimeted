@@ -475,7 +475,7 @@ function createXlHandler(deps) {
     } else {
       lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
     }
-    lines.push('', 'Modul tes khusus owner.');
+    lines.push('', 'Login nomor XL kamu untuk beli paket.');
     const rows = [];
     if (!session) rows.push([{ text: 'Login XL', callback_data: 'xl:login' }]);
     if (session) {
@@ -545,7 +545,6 @@ function createXlHandler(deps) {
 
   async function handleMessage(msg) {
     if (!msg || !msg.from || !msg.chat) return false;
-    if (!isOwner(msg.from.id)) return false;
     if (msg.chat.type && msg.chat.type !== 'private') return false;
     const text = (msg.text || '').trim();
     if (!text || text.startsWith('/')) return false;
@@ -610,10 +609,6 @@ function createXlHandler(deps) {
     if (!data.startsWith('xl:')) return false;
     const ctx = { chatId: cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id, userId: cb.from.id };
     if (typeof answerCallback === 'function') await answerCallback(cb.id).catch(() => {});
-    if (!isOwner(cb.from.id)) {
-      await sendMessage(ctx.chatId, 'Modul XL ini khusus owner.');
-      return true;
-    }
     const st = stateFor(cb.from.id);
     if (data === 'xl:menu') {
       await showMenu(ctx);
