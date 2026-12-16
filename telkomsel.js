@@ -474,24 +474,25 @@ function createTelkomselProvider(options = {}) {
       `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    // Token exchange: parameter di body form urlencoded, bukan
-    // query string. response_type hanya untuk authorize, bukan
-    // untuk request token. Content-Length dihitung http client.
-    const tokenParams = encodeOAuthParams({
+    // Token exchange kombinasi Basic: client auth hanya di header
+    // Authorization Basic. Body form hanya grant_type, code, dan
+    // redirect_uri; tanpa client_id/client_secret/response_type di
+    // body maupun query. Content-Length dihitung http client.
+    const tokenParams = new URLSearchParams({
       grant_type: 'authorization_code',
       code,
       redirect_uri: REDIRECT_URI,
-      client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
     });
+    const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
     const token = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
         headers: browserHeaders({
+          Authorization: `Basic ${basicAuth}`,
           'Content-Type': 'application/x-www-form-urlencoded',
         }),
-        body: tokenParams,
+        body: tokenParams.toString(),
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
