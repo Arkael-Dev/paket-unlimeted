@@ -1132,17 +1132,19 @@ function createXlHandler(deps) {
           if (b.data_type === 'DATA' && b.total > 0) extra = ` - ${formatQuotaByte(b.total)}`;
           else if (b.data_type === 'VOICE' && b.total > 0) extra = ` - ${b.total / 60} menit`;
           else if (b.data_type === 'TEXT' && b.total > 0) extra = ` - ${b.total} SMS`;
-          else if (b.total) extra = ` - ${b.total} (${b.data_type || ''})`;
+          else if (b.total > 1024) extra = ` - ${formatQuotaByte(b.total)}`;
+          else if (b.total) extra = ` - ${b.total}${b.data_type ? ` (${b.data_type})` : ''}`;
           if (b.is_unlimited) extra += ' Unlimited';
           lines.push(`- ${b.name || ''}${extra}`);
         }
       }
       const addons = await getAddons(session, sessions, ctx.userId, optionCode).catch(() => ({}));
-      if (addons && typeof addons === 'object' && Object.keys(addons).length) {
+      const addonNames = addons && typeof addons === 'object'
+        ? Object.values(addons).filter((val) => val && val.name).map((val) => val.name)
+        : [];
+      if (addonNames.length) {
         lines.push('', 'Tambahan:');
-        for (const [code, val] of Object.entries(addons).slice(0, 10)) {
-          lines.push(`- ${code}${val && val.name ? ` - ${val.name}` : ''}`);
-        }
+        for (const name of addonNames.slice(0, 10)) lines.push(`- ${name}`);
       }
       detail.tnc = stripHtml(opt.tnc || '');
       const rows = [
@@ -1226,7 +1228,7 @@ function createXlHandler(deps) {
             actionType: banner.action_type || 'PDP',
             actionParam: String(banner.action_param),
             title: banner.title || 'Paket XL',
-            price: Number(banner.discounted_price || banner.price || 0),
+            price: Number(banner.discounted_price || banner.original_price || banner.price || 0),
           });
           lines.push(`${items.length}. ${banner.title || 'Paket XL'}${items[items.length - 1].price ? ` - ${fmtRp(items[items.length - 1].price)}` : ''}`);
           if (items.length >= 30) break;
@@ -1285,7 +1287,7 @@ function createXlHandler(deps) {
       items.forEach((pkg, idx) => {
         const globalIdx = current * pageSize + idx;
         const name = pkg.title || pkg.package_name || pkg.name || 'Paket XL';
-        const price = Number(pkg.discounted_price ?? pkg.price ?? 0);
+        const price = Number(pkg.discounted_price || pkg.original_price || pkg.price || 0);
         lines.push(`${idx + 1}. ${name} - ${fmtRp(price)}`);
         rows.push([{ text: `${idx + 1}. ${String(name).slice(0, 40)} - ${fmtRp(price)}`, callback_data: `xl:storepkg:${globalIdx}` }]);
       });
@@ -2076,9 +2078,57 @@ function createXlHandler(deps) {
   return { showMenu, handleMessage, handleCallback, reset, isOwner };
 }
 
+/* API untuk web: fungsi yang sama dipakai handler bot. */
+async function loginWithOtp(pending, code) {
+  const tokens = await submitOtp('SMS', pending.msisdn, code);
+  const session = {
+    phone: pending.phone,
+    msisdn: pending.msisdn,
+    subscriberId: pending.subscriberId || '',
+    subscriptionType: '',
+    idToken: tokens.id_token,
+    accessToken: tokens.access_token || '',
+    refreshToken: tokens.refresh_token || '',
+    updatedAt: new Date().toISOString(),
+  };
+  const profile = await getProfile(session, null, null).catch(() => ({}));
+  if (profile.subscriber_id) session.subscriberId = profile.subscriber_id;
+  if (profile.subscription_type) session.subscriptionType = profile.subscription_type;
+  return session;
+}
+
+const xlApi = {
+  normalizePhone,
+  requestOtp,
+  loginWithOtp,
+  getProfile,
+  getBalance,
+  getTiering,
+  getQuotas,
+  getHistory,
+  getNotifications,
+  markNotificationRead,
+  getSegments,
+  getFamilyList,
+  getStorePackages,
+  getRedeemables,
+  getFamily,
+  getPackage,
+  getAddons,
+  getPackageDetails,
+  unsubscribe,
+  settle,
+  getQrisCode,
+  resolveAmount,
+  qrPngBuffer,
+  stripHtml,
+  formatQuotaByte,
+};
+
 module.exports = {
   createXlHandler,
   createXlSessionsStore,
+  xlApi,
   _internals: {
     normalizePhone,
     tsGmt7WithoutColon,
