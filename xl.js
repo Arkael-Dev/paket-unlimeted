@@ -334,17 +334,23 @@ async function packageDetail(session, packageId, sessions, userId) {
     is_autobuy: false,
     is_shareable: false,
     is_migration: false,
-    lang: 'id',
+    lang: 'en',
     is_upsell_pdp: false,
     package_family_code: '',
     package_variant_code: '',
   }, sessions, userId);
   const data = (res && res.data) || {};
   const opt = data.package_option || {};
+  const fam = data.package_family || {};
+  const variant = data.package_detail_variant || {};
+  const benefits = (data.package_option && data.package_option.benefits) || data.benefits || [];
   return {
     id: opt.package_option_code || packageId,
-    name: opt.name || opt.title || 'Paket XL',
+    name: [fam.name, variant.name, opt.name].filter(Boolean).join(' - ') || 'Paket XL',
     price: Number(opt.price || 0),
+    validity: opt.validity || '',
+    benefits: Array.isArray(benefits) ? benefits.map((b) => b.name || b.title || b.description || '').filter(Boolean) : [],
+    tnc: data.tnc || opt.tnc || '',
     description: opt.description || data.description || '',
     tokenConfirmation: data.token_confirmation || '',
     raw: res,
@@ -675,7 +681,8 @@ function createXlHandler(deps) {
           `Harga: ${fmtRp(detail.price || pkg.price)}`,
         ];
         if (pkg.quota) lines.push(`Kuota: ${pkg.quota}`);
-        if (pkg.validity) lines.push(`Masa aktif: ${pkg.validity}`);
+        if (detail.validity || pkg.validity) lines.push(`Masa aktif: ${detail.validity || pkg.validity}`);
+        if (detail.benefits && detail.benefits.length) lines.push('', 'Benefits:', ...detail.benefits.slice(0, 10).map((b) => `- ${b}`));
         if (detail.description) lines.push('', String(detail.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 800));
         lines.push('', 'Pembelian belum dibuka, ini baru detail paket.');
         await sendMessage(ctx.chatId, lines.join('\n'), {
