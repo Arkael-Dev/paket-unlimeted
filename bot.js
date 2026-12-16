@@ -107,6 +107,15 @@ function truncate(text, max) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+/** Error jaringan mentah (fetch failed) tidak ditampilkan ke user. */
+function friendlyErrorMessage(err) {
+  const message = err && err.message ? String(err.message) : '';
+  if ((err && err.code === 'SF_NETWORK') || /fetch failed|network|timed out|timeout|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message)) {
+    return 'Koneksi ke server sedang terganggu. Coba lagi beberapa saat lagi.';
+  }
+  return message || 'Terjadi gangguan. Coba lagi beberapa saat lagi.';
+}
+
 const MONTHS = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
@@ -821,7 +830,15 @@ async function getSession(ctx) {
   let login;
   try {
     login = await sf.refreshAuth(saved.refreshToken, saved.mdn || '');
-  } catch {
+  } catch (err) {
+    if (err && err.code === 'SF_NETWORK') {
+      // Gangguan jaringan bukan sesi habis: sesi tersimpan jangan dihapus.
+      const network = new SessionError(
+        'Koneksi ke server Smartfren sedang terganggu. Sesi kamu tetap tersimpan, coba lagi beberapa saat lagi.',
+      );
+      network.code = 'SF_NETWORK';
+      throw network;
+    }
     clearSaved(ctx);
     sessionCaches.delete(key);
     throw new SessionError('Sesi Smartfren berakhir, perlu login ulang dengan OTP.');
@@ -844,8 +861,10 @@ async function ensureSession(ctx) {
   try {
     return await getSession(ctx);
   } catch (err) {
-    await sendMessage(chatId, err.message);
-    await startLogin(ctx);
+    await sendMessage(chatId, friendlyErrorMessage(err), {
+      reply_markup: err && err.code === 'SF_NETWORK' ? backToMenuKeyboard() : undefined,
+    });
+    if (!(err && err.code === 'SF_NETWORK')) await startLogin(ctx);
     return null;
   }
 }
@@ -1488,12 +1507,17 @@ async function sendAdminGate(ctx) {
 async function showPackageDetail(ctx, sess, pkg, note) {
   const chatId = ctx.chatId;
   const st = stateFor(ctx.userId);
-  const account = await sf.getAccount(sess.sessionId, sess.mdn);
+  let account = null;
+  try {
+    if (sess && sess.sessionId) account = await sf.getAccount(sess.sessionId, sess.mdn);
+  } catch {
+    account = null; // detail katalog tetap ditampilkan, pulsa dicek ulang saat konfirmasi beli
+  }
   const gated = adminGateBlocked(ctx, pkg);
   st.pkg = gated ? null : pkg;
   const modesKnown = typeof pkg.purchaseModes === 'string' && pkg.purchaseModes !== '';
   const pulsaMode = !modesKnown || catalog.canPayPulsa(pkg);
-  const enough = account.balance >= pkg.price;
+  const enough = Boolean(account) && account.balance >= pkg.price;
   const lines = [pkg.name, `Kode: ${pkg.code}`];
   if (isAdminOnlyCode(pkg.code)) lines.push('Khusus Admin');
   if (pkg.category) {
@@ -1535,9 +1559,18 @@ async function showPackageDetail(ctx, sess, pkg, note) {
   // Paket khusus admin ditolak QRIS Smartfren (ER 10, terbukti live):
   // jangan tawarkan QRIS, hanya potong pulsa.
   const qrisBlocked = isAdminOnlyCode(pkg.code);
-  lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
+  if (account) {
+    lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
+  } else {
+    lines.push(
+      '',
+      'Pulsa belum bisa dicek karena server Smartfren sedang terganggu. Detail di atas dari katalog; pulsa dan harga dicek ulang sebelum pembelian diproses.',
+    );
+  }
   if (!pulsaMode) {
     lines.push('Paket ini tidak bisa dibayar potong pulsa. Pakai Bayar Digital Admin.');
+  } else if (!account) {
+    // pulsa tidak diketahui: jangan klaim cukup/kurang
   } else if (enough) {
     lines.push(`Pulsa setelah beli: ${sf.formatRp(account.balance - pkg.price)}`);
   } else if (qrisBlocked) {
@@ -1573,8 +1606,11 @@ async function showPackageDetail(ctx, sess, pkg, note) {
   }
   lines.push('', 'Bayar pakai apa?');
   const rows = [];
-  if (pulsaMode && enough) {
-    rows.push([{ text: 'Bayar Potong Pulsa', callback_data: 'buy_pulsa' }]);
+  if (pulsaMode && (enough || !account)) {
+    rows.push([{
+      text: account ? 'Bayar Potong Pulsa' : 'Bayar Potong Pulsa (cek pulsa dulu)',
+      callback_data: 'buy_pulsa',
+    }]);
   } else if (!pulsaMode) {
     rows.push([{ text: 'Potong Pulsa (tidak tersedia)', callback_data: 'pulsa_na' }]);
   } else {
@@ -1671,10 +1707,24 @@ async function handleSelectPackage(ctx, rawCode) {
     );
     return;
   }
-  const sess = await ensureSession(ctx);
-  if (!sess) return;
-  const st = stateFor(ctx.userId);
   const seed = catalog.byCode(code);
+  let sess;
+  try {
+    sess = await getSession(ctx);
+  } catch (err) {
+    if (err && err.code === 'SF_NETWORK' && seed && catalog.isBuyable(seed)) {
+      await showPackageDetail(
+        ctx,
+        { sessionId: '', mdn: '' },
+        seedFallbackPkg(seed),
+        'Server Smartfren sedang terganggu, detail ini dari katalog. Harga server bisa berbeda dan dicek ulang sebelum pembelian diproses.',
+      );
+      return;
+    }
+    sess = await ensureSession(ctx);
+    if (!sess) return;
+  }
+  const st = stateFor(ctx.userId);
   let pkg = st.catalog ? st.catalog.get(code) : null;
   let note = null;
   if (pkg) {
@@ -1691,7 +1741,7 @@ async function handleSelectPackage(ctx, rawCode) {
         const suggestion = findSkuSuggestion(code, catalog.all());
         if (suggestion) {
           await handleSelectSeedSku(
-            chatId,
+            ctx,
             suggestion.index,
             `Kode "${code}" dilengkapi otomatis menjadi ${suggestion.code}. Periksa detailnya dulu sebelum bayar.`,
           );
@@ -2270,7 +2320,7 @@ async function handleCallback(cb) {
       await xl.handleCallback(cb);
     } catch (err) {
       const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
-      await sendMessage(chatId, `Gagal: ${err.message}`, {
+      await sendMessage(chatId, `Gagal: ${friendlyErrorMessage(err)}`, {
         reply_markup: backToMenuKeyboard(),
       }).catch(() => {});
     }
@@ -2418,7 +2468,7 @@ async function handleCallback(cb) {
       });
     }
   } catch (err) {
-    await sendMessage(chatId, `Gagal: ${err.message}`, {
+    await sendMessage(chatId, `Gagal: ${friendlyErrorMessage(err)}`, {
       reply_markup: backToMenuKeyboard(),
     }).catch(() => {});
   }
@@ -2436,7 +2486,7 @@ async function handleUpdate(update) {
         ? update.callback_query.message.chat.id
         : null;
     if (chatId) {
-      await sendMessage(chatId, `Gagal: ${err.message}`, {
+      await sendMessage(chatId, `Gagal: ${friendlyErrorMessage(err)}`, {
         reply_markup: backToMenuKeyboard(),
       }).catch(() => {});
     }

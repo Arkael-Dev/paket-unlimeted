@@ -330,3 +330,44 @@ test('normalizePackage membersihkan deskripsi dan benefit detail live', () => {
   });
   assert.equal(long.description.length, 600);
 });
+
+test('getPackageDetail retry jaringan 2x lalu berhasil', async () => {
+  let n = 0;
+  const stub = stubFetch(async () => {
+    n += 1;
+    if (n < 3) throw new TypeError('fetch failed');
+    return fakeResponse({
+      result: { status: '0', data: { PackID: 'UNL40K28D5G_CLM', PackName: 'Unlimited 5G - 28 Hari', price: 40000 } },
+    });
+  });
+  try {
+    const pkg = await sf.getPackageDetail('session-x', 'UNL40K28D5G_CLM');
+    assert.equal(pkg.code, 'UNL40K28D5G_CLM');
+    assert.equal(stub.calls.length, 3);
+  } finally { stub.restore(); }
+});
+
+test('getAccount retry jaringan, error akhir bahasa Indonesia', async () => {
+  const stub = stubFetch(async () => { throw new TypeError('fetch failed'); });
+  try {
+    await assert.rejects(sf.getAccount('session-x', '6288123456789'), (err) => {
+      assert.equal(err.code, 'SF_NETWORK');
+      assert.match(err.message, /Koneksi ke server Smartfren sedang terganggu/);
+      assert.doesNotMatch(err.message, /fetch failed/);
+      return true;
+    });
+    // getSubInfo dicoba 3 kali sebelum menyerah
+    assert.equal(stub.calls.filter((c) => c.url.includes('get-sub-info-detail')).length, 3);
+  } finally { stub.restore(); }
+});
+
+test('buyWithBalance tidak di-retry saat jaringan gagal', async () => {
+  const stub = stubFetch(async () => { throw new TypeError('fetch failed'); });
+  try {
+    await assert.rejects(
+      sf.buyWithBalance('session-x', { code: 'SKU1', price: 5000, productType: 'PACKAGE' }, ''),
+      /Koneksi ke server Smartfren sedang terganggu/,
+    );
+    assert.equal(stub.calls.length, 1);
+  } finally { stub.restore(); }
+});

@@ -117,6 +117,24 @@ function formatRp(value) {
   return `Rp ${Number(value || 0).toLocaleString('id-ID')}`;
 }
 
+function networkError() {
+  const err = new Error(
+    'Koneksi ke server Smartfren sedang terganggu. Coba lagi beberapa saat lagi.',
+  );
+  err.code = 'SF_NETWORK';
+  return err;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Fetch JSON Smartfren. Permintaan baca (GET, atau POST yang ditandai
+ * retry:true seperti detail paket/akun/katalog) diulang sampai 3 kali
+ * bila jaringan gagal atau gateway 502/503/504, dengan jeda naik.
+ * Permintaan yang mengubah data (beli, OTP, buat QRIS, redeem) TIDAK
+ * diulang supaya tidak dobel. Error jaringan dilempar sebagai pesan
+ * Indonesia berkode SF_NETWORK, bukan 'fetch failed' mentah.
+ */
 async function fetchJson(url, spec = {}) {
   const method = (spec.method || 'GET').toUpperCase();
   const headers = spec.web ? { ...(spec.headers || {}) } : { ...deviceHeaders(), ...(spec.headers || {}) };
@@ -126,27 +144,38 @@ async function fetchJson(url, spec = {}) {
       : typeof spec.body === 'string'
         ? spec.body
         : JSON.stringify(spec.body);
-  let response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers,
-      body,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(spec.timeoutMs || 20000),
-    });
-  } catch (err) {
-    const message = err && err.message ? err.message : String(err);
-    throw new Error(`Server Smartfren tidak merespons (${message}).`);
+  const attempts = spec.retry || method === 'GET' ? 3 : 1;
+  const delays = spec.retryDelaysMs || [700, 1500];
+  let lastNetworkError = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await sleep(delays[Math.min(attempt - 1, delays.length - 1)] || 0);
+    let response;
+    try {
+      response = await fetch(url, {
+        method,
+        headers,
+        body,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(spec.timeoutMs || 20000),
+      });
+    } catch {
+      lastNetworkError = networkError();
+      continue;
+    }
+    const text = await response.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    if ([502, 503, 504].includes(response.status) && attempt < attempts - 1) {
+      lastNetworkError = networkError();
+      continue;
+    }
+    return { status: response.status, ok: response.ok, json, text };
   }
-  const text = await response.text();
-  let json = null;
-  try {
-    json = text ? JSON.parse(text) : null;
-  } catch {
-    json = null;
-  }
-  return { status: response.status, ok: response.ok, json, text };
+  throw lastNetworkError || networkError();
 }
 
 /* ---------------- nomor (MDN) ---------------- */
@@ -290,6 +319,7 @@ const OK_STATUSES = ['0', '1', '00', '200'];
 async function rpc(session, base, path, method, extra) {
   const res = await fetchJson(`${base}/${path}?${method}`, {
     method: 'POST',
+    retry: true, // rpc di sini hanya baca: akun, status, katalog
     body: { id: 0, jsonrpc: '2.0', method, params: rpcParams(session), ...(extra || {}) },
   });
   const result = pick(res.json, 'result') ?? res.json;
@@ -339,6 +369,7 @@ async function getAccount(session, mdn) {
 async function getActivePlan(session) {
   const res = await fetchJson(`${HOSTS.info}/get-active-plan-info?getActivePlanInfo`, {
     method: 'POST',
+    retry: true,
     body: {
       id: 0,
       jsonrpc: '2.0',
@@ -568,6 +599,7 @@ async function getCatalog(session) {
 async function getPackageDetail(session, code) {
   const res = await fetchJson(`${HOSTS.legacyRpc}?getPackageDetail`, {
     method: 'POST',
+    retry: true,
     body: {
       id: 1,
       jsonrpc: '2.0',
@@ -646,6 +678,7 @@ async function paggrFetch(session, path, init = {}) {
     body: init.body,
     headers: { Authorization: `Session ${session}` },
     timeoutMs: init.timeoutMs || 80000,
+    retry: Boolean(init.retry),
   });
   if (!res.ok) {
     throw new Error(upstreamMessage(res.json, `Pembayaran gagal (HTTP ${res.status}).`));
@@ -722,6 +755,7 @@ async function createQrisOrder(session, pkg, mdn, locationName) {
 async function getPaymentStatus(session, reference) {
   const body = await paggrFetch(session, '/v2/status', {
     method: 'POST',
+    retry: true,
     body: { reference, store: 'MYSF' },
   });
   const data = asRecord(pick(body, 'data') ?? body);
@@ -1038,6 +1072,7 @@ function normalizeHistoryItem(raw) {
 async function getHistory(session) {
   const res = await fetchJson(`${HOSTS.legacyRpc}?getTransactionHistoryRev`, {
     method: 'POST',
+    retry: true,
     body: { id: 1, jsonrpc: '2.0', method: 'getTransactionHistoryRev', params: rpcParams(session), requestType: 'history' },
   });
   if (!res.ok) throw new Error(upstreamMessage(res.json, 'Riwayat tidak bisa dimuat.'));
