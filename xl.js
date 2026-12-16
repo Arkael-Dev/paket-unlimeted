@@ -145,29 +145,56 @@ async function submitOtp(phone, code) {
   throw new Error(data.error_description || data.error || 'Validasi OTP gagal.');
 }
 
-async function refreshSession(session) {
-  if (!session.refreshToken) return null;
-  const res = await fetch(`${CIAM_BASE}/protocol/openid-connect/token`, {
+async function extendSession(session) {
+  const b64 = Buffer.from(session.subscriberId || '', 'utf8').toString('base64');
+  const res = await fetch(`${CIAM_BASE}/auth/extend-session?contact=${encodeURIComponent(b64)}&contactType=DEVICEID`, {
+    headers: ciamHeaders({ 'Ax-Request-At': formatGmt7(new Date(), true, 3), 'Content-Type': 'application/json' }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => ({}));
+  const code = data && data.data && data.data.exchange_code;
+  if (!code) return null;
+  const ts = formatGmt7(new Date(), true, 3);
+  const sig = crypto.createHmac('sha256', Buffer.from(AX_API_SIG_KEY, 'ascii'))
+    .update(Buffer.from(`${ts}passwordDEVICEID${b64}${code}openid`, 'utf8')).digest('base64');
+  const res2 = await fetch(`${CIAM_BASE}/protocol/openid-connect/token`, {
     method: 'POST',
     headers: ciamHeaders({
-      'Ax-Request-At': formatGmt7(new Date(), true, 3),
-      'Ax-Subscriber-Id': session.subscriberId || '',
+      'Ax-Request-At': formatGmt7(new Date(Date.now() - 5 * 60000), true, 3),
+      'Ax-Api-Signature': sig,
       'Content-Type': 'application/x-www-form-urlencoded',
     }),
+    body: `contactType=DEVICEID&code=${code}&grant_type=password&contact=${encodeURIComponent(b64)}&scope=openid`,
+    signal: AbortSignal.timeout(30000),
+  });
+  const data2 = await res2.json().catch(() => ({}));
+  if (res2.status === 200 && data2.id_token) {
+    return { ...session, idToken: data2.id_token, accessToken: data2.access_token || session.accessToken, refreshToken: data2.refresh_token || session.refreshToken, updatedAt: new Date().toISOString() };
+  }
+  console.error(`[xl] extend gagal http=${res2.status} body=${JSON.stringify(data2).slice(0, 300)}`);
+  return null;
+}
+
+async function refreshSession(session) {
+  if (!session.refreshToken) return null;
+  const headers = {};
+  for (const [k, v] of Object.entries(ciamHeaders())) headers[k.toLowerCase()] = v;
+  headers['ax-request-at'] = formatGmt7(new Date(), true, 3);
+  headers['content-type'] = 'application/x-www-form-urlencoded';
+  const res = await fetch(`${CIAM_BASE}/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers,
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: session.refreshToken }).toString(),
     signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 200 && data.id_token) {
-    return {
-      ...session,
-      idToken: data.id_token,
-      accessToken: data.access_token || session.accessToken,
-      refreshToken: data.refresh_token || session.refreshToken,
-      updatedAt: new Date().toISOString(),
-    };
+    return { ...session, idToken: data.id_token, accessToken: data.access_token || session.accessToken, refreshToken: data.refresh_token || session.refreshToken, updatedAt: new Date().toISOString() };
   }
   console.error(`[xl] refresh gagal http=${res.status} body=${JSON.stringify(data).slice(0, 300)}`);
+  if (data.error_description === 'Session not active' && session.subscriberId) {
+    return extendSession(session);
+  }
   return null;
 }
 
