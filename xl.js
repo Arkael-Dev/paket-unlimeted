@@ -254,6 +254,15 @@ async function getQuota(session, sessions, userId) {
   return { items, raw: res };
 }
 
+async function getSegments(session, sessions, userId) {
+  const res = await apiRequest(session, 'api/v8/configs/store/segments', {
+    is_enterprise: false,
+    lang: 'en',
+  }, sessions, userId);
+  const segments = (res && res.data && res.data.store_segments) || [];
+  return { segments: Array.isArray(segments) ? segments : [], raw: res };
+}
+
 async function searchPackages(session, keyword, sessions, userId) {
   const res = await apiRequest(session, 'api/v9/xl-stores/options/search', {
     is_enterprise: false,
@@ -412,31 +421,48 @@ function createXlHandler(deps) {
     await sendMessage(ctx.chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
   }
 
-  async function showCatalog(ctx, keyword) {
+  async function showCatalog(ctx) {
     const session = sessions.get(ctx.userId);
     if (!session) {
       await showMenu(ctx);
       return;
     }
     try {
-      const { packages } = await searchPackages(session, keyword, sessions, ctx.userId);
+      const { segments, raw } = await getSegments(session, sessions, ctx.userId);
+      const packages = [];
+      const lines = ['Katalog Paket XL', 'Tekan paket untuk lihat detail. Pembelian belum dibuka.'];
+      for (const seg of segments) {
+        const banners = Array.isArray(seg.banners) ? seg.banners : [];
+        if (!banners.length) continue;
+        lines.push('', seg.title || 'Paket');
+        for (const banner of banners) {
+          if (!banner.action_param) continue;
+          const pkg = {
+            id: String(banner.action_param),
+            name: banner.title || 'Paket XL',
+            price: Number(banner.discounted_price || banner.price || 0),
+            quota: '',
+            validity: '',
+          };
+          packages.push(pkg);
+          lines.push(`${packages.length}. ${pkg.name}${pkg.price ? ` - ${fmtRp(pkg.price)}` : ''}`);
+          if (packages.length >= 30) break;
+        }
+        if (packages.length >= 30) break;
+      }
       if (!packages.length) {
-        await sendMessage(ctx.chatId, `Tidak ada paket XL ketemu untuk "${keyword}".`);
+        console.error(`[xl] segments kosong res=${JSON.stringify(raw).slice(0, 400)}`);
+        await sendMessage(ctx.chatId, 'Katalog XL kosong dari server. Coba lagi nanti.');
         await showMenu(ctx);
         return;
       }
       const st = stateFor(ctx.userId);
-      st.catalog = packages.slice(0, 30);
-      const lines = [`Katalog Paket XL: ${keyword}`, 'Tekan paket untuk lihat detail. Pembelian belum dibuka.', ''];
-      st.catalog.slice(0, 10).forEach((pkg, i) => {
-        lines.push(`${i + 1}. ${pkg.name} - ${fmtRp(pkg.price)}${pkg.quota ? ` - ${pkg.quota}` : ''}${pkg.validity ? ` - ${pkg.validity}` : ''}`);
-      });
-      const rows = st.catalog.slice(0, 10).map((pkg, i) => [
-        { text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` },
+      st.catalog = packages;
+      const rows = packages.slice(0, 15).map((pkg, i) => [
+        { text: `${i + 1}. ${pkg.name.slice(0, 40)}${pkg.price ? ` - ${fmtRp(pkg.price)}` : ''}`, callback_data: `xl:pkg:${i}` },
       ]);
-      rows.push([{ text: 'Cari Paket Lain', callback_data: 'xl:search' }]);
       rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
-      await sendMessage(ctx.chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+      await sendMessage(ctx.chatId, lines.join('\n').slice(0, 3900), { reply_markup: { inline_keyboard: rows } });
     } catch (err) {
       await sendMessage(ctx.chatId, `Gagal ambil katalog: ${err.message}`);
       await showMenu(ctx);
@@ -554,21 +580,7 @@ function createXlHandler(deps) {
       }
       await showMenu(ctx);
     } else if (data === 'xl:catalog') {
-      const categories = ['Xtra Combo', 'Akrab', 'Unlimited', 'Internet', 'Nelpon', 'Booster'];
-      await sendMessage(ctx.chatId, 'Katalog Paket XL\nPilih kategori:', {
-        reply_markup: {
-          inline_keyboard: [
-            ...categories.map((c) => [{ text: c, callback_data: `xl:cat:${c}` }]),
-            [{ text: 'Cari Paket Lain', callback_data: 'xl:search' }],
-            [{ text: 'Menu XL', callback_data: 'xl:menu' }],
-          ],
-        },
-      });
-    } else if (data.startsWith('xl:cat:')) {
-      await showCatalog(ctx, data.slice('xl:cat:'.length));
-    } else if (data === 'xl:search') {
-      st.step = 'xl_await_search';
-      await sendMessage(ctx.chatId, 'Ketik kata kunci paket XL, contoh: Internet, Unlimited, Akrab. Ketik /batal untuk membatalkan.');
+      await showCatalog(ctx);
     } else if (data.startsWith('xl:pkg:')) {
       const session = sessions.get(ctx.userId);
       const pkg = st.catalog && st.catalog[Number(data.slice('xl:pkg:'.length))];
