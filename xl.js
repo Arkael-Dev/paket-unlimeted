@@ -269,6 +269,7 @@ async function searchPackages(session, keyword, sessions, userId) {
     lang: 'en',
   }, sessions, userId);
   const data = (res && res.data) || {};
+  console.error(`[xl] katalog keyword=${keyword} keys=${Object.keys(data).join(',')} results=${(data.results || []).length} priceOnly=${(data.results_price_only || []).length} nama=${[...(data.results || []), ...(data.results_price_only || [])].slice(0, 5).map((i) => i.title || i.name || i.package_name || '?').join(' | ')}`);
   const list = [...(data.results || []), ...(data.results_price_only || [])];
   const packages = [];
   const seen = new Set();
