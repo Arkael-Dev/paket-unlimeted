@@ -634,11 +634,11 @@ function createXlHandler(deps) {
           const res = await apiRequest(session, 'gamification/api/v8/loyalties/tiering/info', { is_enterprise: false, lang: 'en' }, sessions, ctx.userId);
           console.error(`[xl] tier res=${JSON.stringify(res).slice(0, 500)}`);
           const d = (res && res.data) || {};
-          await sendMessage(ctx.chatId, `Poin: ${d.point ?? d.points ?? d.total_point ?? '-'}\nTier: ${d.tier ?? d.tier_name ?? '-'}`);
+          await sendMessage(ctx.chatId, `Poin: ${d.current_point ?? '-'}\nTier: ${d.tier ?? '-'}\nPengeluaran: ${fmtRp(d.current_spending || 0)}`);
         } else {
           const res = await apiRequest(session, 'payments/api/v8/transaction-history', { is_enterprise: false, lang: 'en' }, sessions, ctx.userId);
           console.error(`[xl] history res=${JSON.stringify(res).slice(0, 500)}`);
-          const items = (res && res.data && (res.data.transactions || res.data.history)) || [];
+          const items = (res && res.data && (res.data.list || res.data.transactions || res.data.history)) || [];
           const lines = items.length ? items.slice(0, 10).map((i) => `${i.date || i.created_at || ''} ${i.name || i.title || ''} ${i.amount ? fmtRp(i.amount) : ''}`) : ['Belum ada riwayat transaksi terbaca.'];
           await sendMessage(ctx.chatId, lines.join('\n'));
         }
@@ -651,7 +651,7 @@ function createXlHandler(deps) {
         if (data === 'xl:family') {
           const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list', { is_enterprise: false, subs_type: 'PREPAID', lang: 'en' }, sessions, ctx.userId);
           const fams = (res && res.data && res.data.results) || [];
-          console.error(`[xl] family jumlah=${fams.length}`);
+          console.error(`[xl] family jumlah=${fams.length} res=${JSON.stringify(res).slice(0, 400)}`);
           await sendMessage(ctx.chatId, fams.length ? fams.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.name || f.id}`).join('\n') : 'Family List kosong dari server.');
         } else if (data === 'xl:hot') {
           const hot = JSON.parse(fs.readFileSync(path.join(__dirname, 'xl-hot.json'), 'utf8'));
