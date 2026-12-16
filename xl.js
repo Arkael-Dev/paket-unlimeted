@@ -696,6 +696,7 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, lines.join('\n'), {
           reply_markup: {
             inline_keyboard: [
+              [{ text: 'Simpan Bookmark', callback_data: `xl:savebm:${data.slice('xl:pkg:'.length)}` }],
               [{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }],
               [{ text: 'Menu XL', callback_data: 'xl:menu' }],
             ],
@@ -705,6 +706,16 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, `Gagal ambil detail paket: ${err.message}`);
         await showMenu(ctx);
       }
+    } else if (data.startsWith('xl:savebm:')) {
+      const pkg = st.catalog && st.catalog[Number(data.slice('xl:savebm:'.length))];
+      if (!pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.'); await showMenu(ctx); return true; }
+      const file = path.join(__dirname, 'data', `xl-bookmark-${ctx.userId}.json`);
+      const items = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+      if (!items.some((b) => b.id === pkg.id)) items.push({ id: pkg.id, name: pkg.name, price: pkg.price });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(items, null, 2));
+      await sendMessage(ctx.chatId, `Bookmark tersimpan: ${pkg.name}`);
+      await showMenu(ctx);
     } else if (data === 'xl:logout') {
       sessions.delete(ctx.userId);
       reset(ctx.userId);
