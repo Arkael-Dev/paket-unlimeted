@@ -190,7 +190,7 @@ async function apiRequest(session, pathName, body = {}, sessions, userId) {
     signal: AbortSignal.timeout(30000),
   });
   const raw = await res.json().catch(() => null);
-  if (res.status === 401 && session.refreshToken && sessions && userId) {
+  if ((res.status === 401 || (raw && raw.code === '132')) && session.refreshToken && sessions && userId) {
     const refreshed = await refreshSession(session);
     if (refreshed) {
       sessions.set(userId, refreshed);
@@ -238,7 +238,6 @@ async function getQuota(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/packages/quota-details', {
     is_enterprise: false,
     lang: 'en',
-    access_token: session.accessToken,
   }, sessions, userId);
   const data = (res && res.data) || res || {};
   const quotas = data.quotas || data.packages || data.quota_details || [];
@@ -267,7 +266,6 @@ async function searchPackages(session, keyword, sessions, userId) {
     substype: 'PREPAID',
     text_search: keyword && keyword.trim() ? keyword.trim() : 'Internet',
     lang: 'en',
-    access_token: session.accessToken,
   }, sessions, userId);
   const data = (res && res.data) || {};
   const list = [...(data.results || []), ...(data.results_price_only || [])];
@@ -302,7 +300,6 @@ async function packageDetail(session, packageId, sessions, userId) {
     is_upsell_pdp: false,
     package_family_code: '',
     package_variant_code: '',
-    access_token: session.accessToken,
   }, sessions, userId);
   const data = (res && res.data) || {};
   const opt = data.package_option || {};
