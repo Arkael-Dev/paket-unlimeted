@@ -24,7 +24,7 @@ const CIAM_CLIENT_SECRET = 'YDWmF4LJj9XIKwQnzy2e2lb0tJQb29o3';
 const AX_DEVICE_ID = '92fb44c0804233eb4d9e29f838223a14';
 const AX_FINGERPRINT =
   'YmQLy9ZiLLBFAEVcI4Dnw9+NJWZcdGoQyewxMF/9hbfk/8GbKBgtZxqdiiam8+m2lK31E/zJQ7kjuPXpB3EE8naYL0Q8+0WLhFV1WAPl9Eg=';
-const APP_VERSION = '8.10.0';
+const APP_VERSION = '8.9.0';
 const API_UA = 'myXL / 8.9.1(1204); com.android.vending; (samsung; SM-N935F; SDK 33; Android 13)';
 const CIAM_UA = 'myXL / 8.6.0(1179); com.android.vending; (samsung; SM-N935F; SDK 33; Android 13)';
 
