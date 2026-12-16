@@ -395,7 +395,7 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
     [
       { text: 'Login Smartfren', callback_data: 'login' },
-      { text: 'Login XL', callback_data: 'xl:menu' },
+      { text: 'Login XL', callback_data: 'xl:login' },
     ],
     [{ text: 'Bantuan', callback_data: 'bantuan' }],
   ];
