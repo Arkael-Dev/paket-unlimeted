@@ -1177,11 +1177,19 @@ function createTelkomselHandler(deps) {
     await showMenu(ctx, `Login Telkomsel berhasil. Nomor terhubung: ${session.phone}`);
   }
 
+  // Sesi web baru ada di www.telkomsel.com: token tersimpan terenkripsi
+  // di localStorage (kunci dan nilai AES-ECB kunci "test" dari bundle
+  // web). Bookmarklet memuat CryptoJS lalu mendekripsi di browser owner
+  // sendiri; bot hanya menerima hasil tempelannya di chat pribadi.
   const IMPORT_BOOKMARKLET =
-    "javascript:(()=>{const p=JSON.parse(localStorage.getItem('persist:client')||'{}');" +
-    "const g=k=>{try{return JSON.parse(p[k])}catch(e){return p[k]}};" +
-    "prompt('Salin lalu tempel ke bot:',JSON.stringify({accessToken:g('accessToken')," +
-    "idToken:g('idToken'),refreshToken:g('refreshToken')}))})()";
+    "javascript:(()=>{const s=document.createElement('script');" +
+    "s.src='https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js';" +
+    "s.onload=()=>{const k=CryptoJS.enc.Utf8.parse('test');" +
+    "const e=n=>CryptoJS.AES.encrypt(JSON.stringify(n),k,{mode:CryptoJS.mode.ECB,iv:k}).toString();" +
+    "const d=v=>{try{return JSON.parse(CryptoJS.AES.decrypt(v,k,{mode:CryptoJS.mode.ECB,iv:k}).toString(CryptoJS.enc.Utf8))}catch(x){return ''}};" +
+    "prompt('Salin lalu tempel ke bot:',JSON.stringify({accessToken:d(localStorage.getItem(e('accessToken')))," +
+    "idToken:d(localStorage.getItem(e('tokenId'))),refreshToken:d(localStorage.getItem(e('refreshToken')))}))};" +
+    "document.head.appendChild(s)})()";
 
   async function startImport(ctx) {
     const st = stateFor(ctx.userId);
@@ -1192,8 +1200,8 @@ function createTelkomselHandler(deps) {
       [
         'Impor Sesi Web Telkomsel (khusus owner)',
         '',
-        '1. Login MyTelkomsel di browser HP sampai masuk dashboard.',
-        '2. Buat bookmark dengan alamat kode di pesan berikutnya, lalu buka bookmark itu saat masih di halaman MyTelkomsel.',
+        '1. Login di www.telkomsel.com sampai masuk halaman akun SIMPATI kamu.',
+        '2. Masih di halaman akun itu, tempel kode di pesan berikutnya ke kolom alamat browser. Kalau kata javascript: hilang waktu ditempel, ketik ulang kata itu di paling depan, lalu Enter.',
         '3. Salin hasil yang muncul, tempel ke chat pribadi bot ini saja. Jangan kirim ke grup atau chat lain.',
         '',
         'Kirim dulu nomor Telkomsel yang login di web itu (contoh: 081234567890), atau ketik /batal.',
