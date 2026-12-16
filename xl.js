@@ -555,7 +555,18 @@ function createXlHandler(deps) {
       }
       await showMenu(ctx);
     } else if (data === 'xl:catalog') {
-      await showCatalog(ctx, 'Internet');
+      const categories = ['Xtra Combo', 'Akrab', 'Unlimited', 'Internet', 'Nelpon', 'Booster'];
+      await sendMessage(ctx.chatId, 'Katalog Paket XL\nPilih kategori:', {
+        reply_markup: {
+          inline_keyboard: [
+            ...categories.map((c) => [{ text: c, callback_data: `xl:cat:${c}` }]),
+            [{ text: 'Cari Paket Lain', callback_data: 'xl:search' }],
+            [{ text: 'Menu XL', callback_data: 'xl:menu' }],
+          ],
+        },
+      });
+    } else if (data.startsWith('xl:cat:')) {
+      await showCatalog(ctx, data.slice('xl:cat:'.length));
     } else if (data === 'xl:search') {
       st.step = 'xl_await_search';
       await sendMessage(ctx.chatId, 'Ketik kata kunci paket XL, contoh: Internet, Unlimited, Akrab. Ketik /batal untuk membatalkan.');
