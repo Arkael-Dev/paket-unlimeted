@@ -631,7 +631,7 @@ function createXlHandler(deps) {
       if (!session) { await showMenu(ctx); return true; }
       try {
         if (data === 'xl:store') {
-          const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: '', lang: 'en' }, sessions, ctx.userId);
+          const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: 'Internet', lang: 'en' }, sessions, ctx.userId);
           console.error(`[xl] store res=${JSON.stringify(res).slice(0, 500)}`);
           const items = (res && res.data && (res.data.results_price_only || res.data.results || [])) || [];
           const lines = items.length ? items.slice(0, 20).map((i, n) => `${n + 1}. ${i.title || i.name || 'Paket'}${(i.discounted_price || i.price) ? ` - ${fmtRp(i.discounted_price || i.price)}` : ''}`) : ['Semua Paket kosong dari server, log dicatat.'];
