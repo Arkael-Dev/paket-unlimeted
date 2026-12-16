@@ -163,9 +163,78 @@ function stripHtml(text) {
     .replace(/<li[^>]*>/gi, '\n- ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/* Render QR jadi PNG (grayscale) supaya Telegram menampilkannya sebagai
+ * foto yang bisa langsung di-scan, bukan file SVG. */
+const zlib = require('node:zlib');
+
+function crc32(buffer) {
+  let table = crc32.table;
+  if (!table) {
+    table = crc32.table = new Int32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < buffer.length; i += 1) {
+    crc = table[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, crc]);
+}
+
+function qrPngBuffer(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const modules = qr.getModuleCount();
+  const scale = 8;
+  const margin = 4;
+  const size = (modules + margin * 2) * scale;
+  const raw = Buffer.alloc(size * (size + 1), 255);
+  for (let y = 0; y < size; y += 1) raw[y * (size + 1)] = 0;
+  for (let row = 0; row < modules; row += 1) {
+    for (let col = 0; col < modules; col += 1) {
+      if (!qr.isDark(row, col)) continue;
+      for (let dy = 0; dy < scale; dy += 1) {
+        const y = (row + margin) * scale + dy;
+        const start = y * (size + 1) + 1 + (col + margin) * scale;
+        raw.fill(0, start, start + scale);
+      }
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 0; // grayscale
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 /* ---------------- auth CIAM (ahsiata/api/auth.py) ---------------- */
@@ -327,7 +396,7 @@ async function postEncrypted(session, pathName, payload, xSignatureOverride = nu
     try {
       const decoded = JSON.parse(decryptXdata(raw.xdata, Number(raw.xtime)));
       if (!decoded || decoded.status !== 'SUCCESS') {
-        console.error(`[xl] ${pathName} status=${decoded && decoded.status} message=${(decoded && decoded.message) || ''}`);
+        console.error(`[xl] ${pathName} status=${decoded && decoded.status} code=${(decoded && decoded.code) || ''} message=${(decoded && decoded.message) || ''}`);
       }
       return decoded;
     } catch {
@@ -953,7 +1022,15 @@ function createXlHandler(deps) {
     await sendMessage(ctx.chatId, String(text).slice(0, 3900), extra);
   }
   async function fail(ctx, err) {
-    await send(ctx, `Gagal: ${err.message || err}`, [menuRow()]);
+    const msg = String((err && err.message) || err || '');
+    let text = `Gagal: ${msg}`;
+    if (msg.includes('REQUEST_NOT_ALLOWED')) {
+      text = 'Paket ini tidak dibuka server XL untuk dibeli dari sini (REQUEST_NOT_ALLOWED). '
+        + 'Biasanya paket bonus/Rp0 atau paket yang sudah aktif, hanya bisa dari aplikasi myXL.';
+    } else if (msg.includes('GENERAL_ERROR_HANDLER')) {
+      text = 'Server XL lagi error (GENERAL_ERROR_HANDLER). Coba lagi sebentar lagi.';
+    }
+    await send(ctx, text, [menuRow()]);
   }
 
   async function showMenu(ctx) {
@@ -1394,7 +1471,7 @@ function createXlHandler(deps) {
       st.hotItems.slice(0, 30).forEach((entry, i) => {
         const label = entry.type === 'single'
           ? `${entry.item.family_name} - ${entry.item.variant_name} - ${entry.item.option_name}`
-          : `${entry.item.name} - ${fmtRp(entry.item.price)}`;
+          : `${entry.item.name} - ${typeof entry.item.price === 'string' ? entry.item.price : fmtRp(entry.item.price)}`;
         lines.push(`${i + 1}. ${label}`);
         rows.push([{ text: `${i + 1}. ${label.slice(0, 45)}`, callback_data: `xl:hotpkg:${i}` }]);
       });
@@ -1463,7 +1540,7 @@ function createXlHandler(deps) {
       };
       const lines = [
         selected.name,
-        `Harga bundle: ${fmtRp(selected.price)}`,
+        `Harga bundle: ${typeof selected.price === 'string' ? selected.price : fmtRp(selected.price)}`,
       ];
       if (selected.detail) lines.push(`Detail: ${selected.detail}`);
       lines.push(`Harga item utama: ${fmtRp(mainDetail.package_option.price)}`);
@@ -1490,7 +1567,8 @@ function createXlHandler(deps) {
   function loadBookmarks(userId) {
     try {
       const items = JSON.parse(fs.readFileSync(bookmarkFile(userId), 'utf8'));
-      return Array.isArray(items) ? items : [];
+      if (!Array.isArray(items)) return [];
+      return items.filter((bm) => bm && bm.family_code && bm.family_name);
     } catch {
       return [];
     }
@@ -1612,12 +1690,9 @@ function createXlHandler(deps) {
         let sentPhoto = false;
         if (typeof sendPhoto === 'function') {
           try {
-            const qr = qrcode(0, 'M');
-            qr.addData(qrCode);
-            qr.make();
-            const svg = qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true });
+            const png = qrPngBuffer(qrCode);
             await sendPhoto(ctx.chatId,
-              `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`,
+              `data:image/png;base64,${png.toString('base64')}`,
               caption);
             sentPhoto = true;
           } catch {
@@ -1638,12 +1713,18 @@ function createXlHandler(deps) {
       } else if (pending.method === 'BALANCE') {
         await send(ctx, 'Permintaan pembelian terkirim. Kalau pulsa cukup, paket aktif dan ada SMS konfirmasi dari XL. Cek di Paket Saya.', [menuRow()]);
       } else if (pending.method === 'OVO') {
-        await send(ctx, 'Silakan buka aplikasi OVO untuk menyelesaikan pembayaran.', [menuRow()]);
+        await send(ctx, 'Transaksi OVO dibuat. Buka aplikasi OVO, cek notifikasi pembayaran, lalu selesaikan di sana.', [menuRow()]);
       } else {
         const deeplink = res.data && res.data.deeplink;
-        await send(ctx, deeplink
-          ? `Silakan selesaikan pembayaran melalui link berikut:\n${deeplink}`
-          : 'Transaksi e-wallet dibuat, selesaikan di aplikasi wallet.', [menuRow()]);
+        const walletLabel = { DANA: 'DANA', SHOPEEPAY: 'ShopeePay', GOPAY: 'GoPay' }[pending.method] || 'e-wallet';
+        if (deeplink && /^https?:\/\//i.test(deeplink)) {
+          await send(ctx, `Transaksi ${walletLabel} dibuat. Tekan tombol di bawah untuk bayar, tidak perlu salin link.`, [
+            [{ text: `Bayar di ${walletLabel}`, url: deeplink }],
+            menuRow(),
+          ]);
+        } else {
+          await send(ctx, `Transaksi ${walletLabel} dibuat, selesaikan pembayaran di aplikasi ${walletLabel}.`, [menuRow()]);
+        }
       }
       st.pendingBuy = null;
     } catch (err) {
@@ -1852,7 +1933,10 @@ function createXlHandler(deps) {
         if (!item) await showSegments(ctx);
         else if (item.actionType === 'PDP') await showDetail(ctx, item.actionParam, {});
         else if (item.actionType === 'PLP') await showFamilyPackages(ctx, item.actionParam, null);
-        else await send(ctx, `Tipe aksi yang tidak ditangani: ${item.actionType}`, [menuRow()]);
+        else {
+          console.error(`[xl] aksi belum ditangani type=${item.actionType} param_len=${String(item.actionParam || '').length}`);
+          await send(ctx, 'Menu ini dari server XL belum bisa dibuka dari bot. Di fork Ah-Si-Ata juga belum ditangani. Coba menu Poin & Tier atau Tukar Bonus yang lain.', [menuRow()]);
+        }
       } else if (data === 'xl:family') {
         await showFamilyList(ctx);
       } else if (data.startsWith('xl:fam:')) {
@@ -1876,7 +1960,10 @@ function createXlHandler(deps) {
         if (!item) await showRedeemables(ctx);
         else if (item.actionType === 'PLP') await showFamilyPackages(ctx, item.actionParam, null);
         else if (item.actionType === 'PDP') await showDetail(ctx, item.actionParam, {});
-        else await send(ctx, `Tipe aksi yang tidak ditangani: ${item.actionType}`, [menuRow()]);
+        else {
+          console.error(`[xl] aksi belum ditangani type=${item.actionType} param_len=${String(item.actionParam || '').length}`);
+          await send(ctx, 'Menu ini dari server XL belum bisa dibuka dari bot. Di fork Ah-Si-Ata juga belum ditangani. Coba menu Poin & Tier atau Tukar Bonus yang lain.', [menuRow()]);
+        }
       } else if (data === 'xl:hot') {
         await showHot(ctx);
       } else if (data.startsWith('xl:hotpkg:')) {
