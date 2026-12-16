@@ -259,11 +259,11 @@ async function getProfile(session, sessions, userId) {
     }, sessions, userId),
   ]);
   const prof = (profRes && profRes.data) || profRes || {};
-  const bal = (balRes && balRes.data) || balRes || {};
+  const bal = (balRes && balRes.data && balRes.data.balance) || (balRes && balRes.data) || {};
   return {
     name: prof.name || (prof.profile && prof.profile.name) || '',
-    balance: Number(bal.balance || bal.total_balance || 0),
-    activeUntil: bal.expired_date || bal.active_until || prof.active_until || '',
+    balance: Number(bal.remaining ?? bal.balance ?? 0),
+    activeUntil: bal.expired_at ? new Date(bal.expired_at * 1000).toISOString().slice(0, 10) : (bal.expired_date || ''),
     raw: { profRes, balRes },
   };
 }
