@@ -454,22 +454,44 @@ async function getFamilyList(session, sessions, userId, subsType = 'PREPAID', is
   return Array.isArray(data.results) ? data.results : [];
 }
 
-async function getStorePackages(session, sessions, userId, subsType = 'PREPAID', isEnterprise = false) {
-  const res = await apiRequest(session, 'api/v9/xl-stores/options/search', {
-    is_enterprise: isEnterprise,
-    filters: [
-      { unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] },
-      { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] },
-      { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] },
-      { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] },
-    ],
-    substype: subsType,
-    text_search: '',
-    lang: 'id',
-  }, sessions, userId);
-  const data = successData(res);
-  if (!data) throw new Error(serverMessage(res, 'Gagal mengambil paket toko.'));
-  return Array.isArray(data.results_price_only) ? data.results_price_only : [];
+async function getStorePackages(session, sessions, userId, subsType = 'PREPAID', isEnterprise = false, operator = 'xl') {
+  const search = async (textSearch) => {
+    const res = await apiRequest(session, 'api/v9/xl-stores/options/search', {
+      is_enterprise: isEnterprise,
+      filters: [
+        { unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] },
+        { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] },
+        { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] },
+        { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] },
+      ],
+      substype: subsType,
+      text_search: textSearch,
+      lang: 'id',
+    }, sessions, userId);
+    const data = successData(res);
+    if (!data) throw new Error(serverMessage(res, 'Gagal mengambil paket toko.'));
+    // EnQuota menggabungkan results + results_price_only; Axis bisa
+    // mengisi results saja sehingga results_price_only kosong.
+    const merged = [];
+    const seen = new Set();
+    for (const item of [...(Array.isArray(data.results) ? data.results : []),
+      ...(Array.isArray(data.results_price_only) ? data.results_price_only : [])]) {
+      const key = String((item && (item.action_param || item.package_option_code || item.title)) || '');
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      merged.push(item);
+    }
+    console.error(`[xl] store operator=${operator} status=${res.status || ''} `
+      + `results=${Array.isArray(data.results) ? data.results.length : 0} `
+      + `price_only=${Array.isArray(data.results_price_only) ? data.results_price_only.length : 0} `
+      + `keys=${Object.keys(data).join(',')}`);
+    return merged;
+  };
+  let packages = await search('');
+  // Axis: pencarian kosong bisa kembali tanpa hasil; EnQuota memakai
+  // text_search 'Internet' sebagai bawaan. XL tidak diubah.
+  if (!packages.length && operator === 'axis') packages = await search('Internet');
+  return packages;
 }
 
 async function getRedeemables(session, sessions, userId, isEnterprise = false) {
@@ -1300,10 +1322,22 @@ function createXlHandler(deps) {
     const st = stateFor(ctx.userId);
     try {
       if (!st.storeItems || page === 0 && st.storePage === undefined) {
-        st.storeItems = await getStorePackages(session, sessions, ctx.userId, 'PREPAID', false);
+        st.storeItems = await getStorePackages(session, sessions, ctx.userId, 'PREPAID', false, operator);
       }
       const packages = st.storeItems || [];
-      if (!packages.length) throw new Error('Tidak ada paket di store.');
+      if (!packages.length) {
+        if (operator === 'axis') {
+          await send(ctx, 'Paket di Toko untuk nomor Axis kamu lagi kosong dari server. '
+            + 'Coba lewat Promo, Daftar Family, atau Paket HOT di bawah ini.', [
+            [{ text: 'Promo', callback_data: 'xl:segments' }],
+            [{ text: 'Daftar Family', callback_data: 'xl:family' }],
+            [{ text: 'Paket HOT', callback_data: 'xl:hot' }],
+            menuRow(),
+          ]);
+          return;
+        }
+        throw new Error('Tidak ada paket di store.');
+      }
       const pageSize = 15;
       const totalPages = Math.max(1, Math.ceil(packages.length / pageSize));
       const current = ((page % totalPages) + totalPages) % totalPages;

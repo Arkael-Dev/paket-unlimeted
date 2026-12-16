@@ -51,3 +51,16 @@ test('Axis: label percobaan di tombol menu utama dan teks menu Axis, XL tidak', 
   assert.doesNotMatch(sentXl[0].text, /percobaan/i);
   assert.match(sentXl[0].text, /Login XL/);
 });
+
+test('Axis: store kosong tampilkan alternatif, bukan Gagal; XL tetap error lama', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'xl.js'), 'utf8');
+  assert.match(src, /Paket di Toko untuk nomor Axis kamu lagi kosong/);
+  assert.match(src, /callback_data: 'xl:segments'/);
+  assert.match(src, /callback_data: 'xl:family'/);
+  assert.match(src, /callback_data: 'xl:hot'/);
+  assert.match(src, /throw new Error\('Tidak ada paket di store\.'\)/);
+  // Gabung results + results_price_only dan retry text_search Axis saja.
+  assert.match(src, /data\.results_price_only/);
+  assert.match(src, /operator === 'axis'\) packages = await search\('Internet'\)/);
+  assert.match(src, /\[xl\] store operator=/);
+});
