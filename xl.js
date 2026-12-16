@@ -422,6 +422,31 @@ function createXlSessionsStore(options = {}) {
   };
 }
 
+function encryptedField() {
+  const ivHex = crypto.randomBytes(8).toString('hex');
+  const cipher = crypto.createCipheriv('aes-128-cbc', Buffer.from('5dccbf08920a5527', 'ascii'), Buffer.from(ivHex, 'ascii'));
+  const ct = Buffer.concat([cipher.update(Buffer.alloc(0)), cipher.final()]);
+  return ct.toString('base64').replace(/\+/g, '-').replace(/\//g, '_') + ivHex;
+}
+
+async function settleBalance(session, detail, sessions, userId) {
+  const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, userId);
+  if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
+  const tokenPayment = pm.data.token_payment;
+  const ts = Number(pm.data.timestamp);
+  const items = [{ item_code: detail.id, product_type: '', item_price: detail.price, item_name: detail.name, tax: 0, token_confirmation: detail.tokenConfirmation }];
+  const payload = { total_discount: 0, is_enterprise: false, payment_token: '', token_payment: tokenPayment, activated_autobuy_code: '', cc_payment_type: '', is_myxl_wallet: false, pin: '', ewallet_promo_id: '', members: [], total_fee: 0, fingerprint: '', autobuy_threshold_setting: { label: '', type: '', value: 0 }, is_use_point: false, lang: 'en', payment_method: 'BALANCE', timestamp: ts, points_gained: 0, can_trigger_rating: false, akrab_members: [], akrab_parent_alias: '', referral_unique_code: '', coupon: '', payment_for: 'BUY_PACKAGE', with_upsell: false, topup_number: '', stage_token: '', authentication_id: '', encrypted_payment_token: encryptedField(), token: '', token_confirmation: '', access_token: session.accessToken, wallet_number: '', encrypted_authentication_id: encryptedField(), additional_data: { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', akrab_m2m_group_id: 'false', spend_limit_amount: 0, is_spend_limit: false, mission_id: '', tax: 0, quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, is_akrab_m2m: false, balance_type: 'PREPAID_BALANCE', has_bonus: false, discount_promo: 0 }, total_amount: detail.price, is_using_autobuy: false, items };
+  const pathName = 'payments/api/v8/settlement-multipayment';
+  const key = `${X_API_BASE_SECRET};${ts}#ae-hei_9Tee6he+Ik3Gais5=;POST;${pathName};${ts}`;
+  const msg = `${session.accessToken};${tokenPayment};${ts};BUY_PACKAGE;BALANCE;${detail.id};`;
+  const sig = crypto.createHmac('sha512', Buffer.from(key, 'utf8')).update(Buffer.from(msg, 'utf8')).digest('hex');
+  const xtimeMs = Date.now();
+  const res = await fetch(`${BASE_URL}/${pathName}`, { method: 'POST', headers: { host: 'api.myxl.xlaxiata.co.id', 'Content-Type': 'application/json; charset=utf-8', 'x-api-key': API_KEY, authorization: `Bearer ${session.idToken}`, 'x-hv': 'v3', 'x-signature': sig, 'x-signature-time': String(Math.floor(xtimeMs / 1000)), 'x-request-id': crypto.randomUUID(), 'x-request-at': formatGmt7(new Date(), false, 2), 'x-version-app': APP_VERSION, 'User-Agent': API_UA }, body: JSON.stringify({ xdata: encryptXdata(JSON.stringify(payload), xtimeMs), xtime: xtimeMs }), signal: AbortSignal.timeout(30000) });
+  const raw = await res.json().catch(() => null);
+  if (raw && raw.xdata && raw.xtime) { try { return JSON.parse(decryptXdata(raw.xdata, Number(raw.xtime))); } catch { return raw; } }
+  return raw;
+}
+
 /* ---------------- handler bot (owner saja) ---------------- */
 
 function createXlHandler(deps) {
@@ -752,7 +777,9 @@ function createXlHandler(deps) {
         const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, ctx.userId);
         console.error(`[xl] payment-methods res=${JSON.stringify(pm).slice(0, 400)}`);
         if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
-        await sendMessage(ctx.chatId, 'Metode pembayaran terbaca. Settlement potong pulsa belum dijalankan di tes ini.');
+        const settled = await settleBalance(session, detail, sessions, ctx.userId);
+        console.error(`[xl] settlement res=${JSON.stringify(settled).slice(0, 400)}`);
+        await sendMessage(ctx.chatId, settled && settled.status === 'SUCCESS' ? 'Pembelian selesai.' : `Settlement ditolak: ${(settled && settled.message) || 'tidak diketahui'}`);
       } catch (err) { await sendMessage(ctx.chatId, `Gagal beli: ${err.message}`); }
       await showMenu(ctx);
     } else if (data.startsWith('xl:buyqris:') || data.startsWith('xl:buyewallet:') || data.startsWith('xl:buyredeem:')) {
