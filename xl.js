@@ -688,6 +688,7 @@ function createXlHandler(deps) {
       }
       try {
         const detail = await packageDetail(session, pkg.id, sessions, ctx.userId);
+        st.lastDetail = detail;
         const lines = [
           detail.name,
           `Harga: ${fmtRp(detail.price || pkg.price)}`,
@@ -700,6 +701,7 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, lines.join('\n'), {
           reply_markup: {
             inline_keyboard: [
+              [{ text: 'Beli Potong Pulsa', callback_data: `xl:buy:${data.slice('xl:pkg:'.length)}` }],
               [{ text: 'Simpan Bookmark', callback_data: `xl:savebm:${data.slice('xl:pkg:'.length)}` }],
               [{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }],
               [{ text: 'Menu XL', callback_data: 'xl:menu' }],
@@ -718,6 +720,24 @@ function createXlHandler(deps) {
       const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
       rows.push([{ text: 'Family List', callback_data: 'xl:family' }]);
       await sendMessage(ctx.chatId, `${fam}\nTekan paket untuk detail.`, { reply_markup: { inline_keyboard: rows } });
+    } else if (data.startsWith('xl:buy:')) {
+      const session = sessions.get(ctx.userId);
+      const pkg = st.catalog && st.catalog[Number(data.slice('xl:buy:'.length))];
+      if (!session || !pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.'); await showMenu(ctx); return true; }
+      await sendMessage(ctx.chatId, `Beli ${pkg.name} seharga ${fmtRp(pkg.price)} potong pulsa?`, { reply_markup: { inline_keyboard: [[{ text: 'Ya, Beli', callback_data: `xl:buyok:${data.slice('xl:buy:'.length)}` }], [{ text: 'Batal', callback_data: 'xl:menu' }]] } });
+    } else if (data.startsWith('xl:buyok:')) {
+      const session = sessions.get(ctx.userId);
+      const pkg = st.catalog && st.catalog[Number(data.slice('xl:buyok:'.length))];
+      if (!session || !pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu.'); await showMenu(ctx); return true; }
+      try {
+        const detail = st.lastDetail && st.lastDetail.id ? st.lastDetail : await packageDetail(session, pkg.id, sessions, ctx.userId);
+        if (!detail.tokenConfirmation) throw new Error('token_confirmation kosong, detail paket belum lengkap dari server.');
+        const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, ctx.userId);
+        console.error(`[xl] payment-methods res=${JSON.stringify(pm).slice(0, 400)}`);
+        if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
+        await sendMessage(ctx.chatId, 'Metode pembayaran terbaca. Settlement potong pulsa belum dijalankan di tes ini.');
+      } catch (err) { await sendMessage(ctx.chatId, `Gagal beli: ${err.message}`); }
+      await showMenu(ctx);
     } else if (data.startsWith('xl:savebm:')) {
       const pkg = st.catalog && st.catalog[Number(data.slice('xl:savebm:'.length))];
       if (!pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.'); await showMenu(ctx); return true; }
