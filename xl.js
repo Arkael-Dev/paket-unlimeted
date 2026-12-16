@@ -255,6 +255,65 @@ async function getQuota(session, sessions, userId) {
   return { items, raw: res };
 }
 
+async function searchPackages(session, keyword, sessions, userId) {
+  const res = await apiRequest(session, 'api/v9/xl-stores/options/search', {
+    is_enterprise: false,
+    filters: [
+      { unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] },
+      { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] },
+      { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] },
+      { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] },
+    ],
+    substype: 'PREPAID',
+    text_search: keyword && keyword.trim() ? keyword.trim() : 'Internet',
+    lang: 'en',
+  }, sessions, userId);
+  const data = (res && res.data) || {};
+  const list = [...(data.results || []), ...(data.results_price_only || [])];
+  const packages = [];
+  const seen = new Set();
+  for (const item of list) {
+    const id = item.action_param || item.package_option_code || item.id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    packages.push({
+      id: String(id),
+      name: item.title || item.name || item.package_name || 'Paket XL',
+      price: Number(item.discounted_price || item.original_price || item.price || 0),
+      quota: item.quota || item.total_quota || item.benefit || '',
+      validity: item.validity || (item.validity_days ? `${item.validity_days} Hari` : ''),
+    });
+  }
+  return { packages, raw: res };
+}
+
+async function packageDetail(session, packageId, sessions, userId) {
+  const res = await apiRequest(session, 'api/v8/xl-stores/options/detail', {
+    package_option_code: packageId,
+    is_enterprise: false,
+    is_transaction_routine: false,
+    migration_type: 'NONE',
+    family_role_hub: '',
+    is_autobuy: false,
+    is_shareable: false,
+    is_migration: false,
+    lang: 'id',
+    is_upsell_pdp: false,
+    package_family_code: '',
+    package_variant_code: '',
+  }, sessions, userId);
+  const data = (res && res.data) || {};
+  const opt = data.package_option || {};
+  return {
+    id: opt.package_option_code || packageId,
+    name: opt.name || opt.title || 'Paket XL',
+    price: Number(opt.price || 0),
+    description: opt.description || data.description || '',
+    tokenConfirmation: data.token_confirmation || '',
+    raw: res,
+  };
+}
+
 /* ---------------- sesi terenkripsi ---------------- */
 
 function createXlSessionsStore(options = {}) {
@@ -347,10 +406,42 @@ function createXlHandler(deps) {
     if (session) {
       rows.push([{ text: 'Profil & Pulsa', callback_data: 'xl:profile' }]);
       rows.push([{ text: 'Kuota Saya', callback_data: 'xl:quota' }]);
+      rows.push([{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }]);
       rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
     }
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
     await sendMessage(ctx.chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+  }
+
+  async function showCatalog(ctx, keyword) {
+    const session = sessions.get(ctx.userId);
+    if (!session) {
+      await showMenu(ctx);
+      return;
+    }
+    try {
+      const { packages } = await searchPackages(session, keyword, sessions, ctx.userId);
+      if (!packages.length) {
+        await sendMessage(ctx.chatId, `Tidak ada paket XL ketemu untuk "${keyword}".`);
+        await showMenu(ctx);
+        return;
+      }
+      const st = stateFor(ctx.userId);
+      st.catalog = packages.slice(0, 30);
+      const lines = [`Katalog Paket XL: ${keyword}`, 'Tekan paket untuk lihat detail. Pembelian belum dibuka.', ''];
+      st.catalog.slice(0, 10).forEach((pkg, i) => {
+        lines.push(`${i + 1}. ${pkg.name} - ${fmtRp(pkg.price)}${pkg.quota ? ` - ${pkg.quota}` : ''}${pkg.validity ? ` - ${pkg.validity}` : ''}`);
+      });
+      const rows = st.catalog.slice(0, 10).map((pkg, i) => [
+        { text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` },
+      ]);
+      rows.push([{ text: 'Cari Paket Lain', callback_data: 'xl:search' }]);
+      rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
+      await sendMessage(ctx.chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+    } catch (err) {
+      await sendMessage(ctx.chatId, `Gagal ambil katalog: ${err.message}`);
+      await showMenu(ctx);
+    }
   }
 
   async function handleMessage(msg) {
@@ -379,6 +470,11 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, `Gagal kirim OTP: ${err.message}`);
         await showMenu(ctx);
       }
+      return true;
+    }
+    if (st.step === 'xl_await_search') {
+      st.step = null;
+      await showCatalog(ctx, text);
       return true;
     }
     if (st.step === 'xl_await_otp') {
@@ -458,6 +554,41 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, `Gagal ambil kuota: ${err.message}`);
       }
       await showMenu(ctx);
+    } else if (data === 'xl:catalog') {
+      await showCatalog(ctx, 'Internet');
+    } else if (data === 'xl:search') {
+      st.step = 'xl_await_search';
+      await sendMessage(ctx.chatId, 'Ketik kata kunci paket XL, contoh: Internet, Unlimited, Akrab. Ketik /batal untuk membatalkan.');
+    } else if (data.startsWith('xl:pkg:')) {
+      const session = sessions.get(ctx.userId);
+      const pkg = st.catalog && st.catalog[Number(data.slice('xl:pkg:'.length))];
+      if (!session || !pkg) {
+        await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.');
+        await showMenu(ctx);
+        return true;
+      }
+      try {
+        const detail = await packageDetail(session, pkg.id, sessions, ctx.userId);
+        const lines = [
+          detail.name,
+          `Harga: ${fmtRp(detail.price || pkg.price)}`,
+        ];
+        if (pkg.quota) lines.push(`Kuota: ${pkg.quota}`);
+        if (pkg.validity) lines.push(`Masa aktif: ${pkg.validity}`);
+        if (detail.description) lines.push('', String(detail.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 800));
+        lines.push('', 'Pembelian belum dibuka, ini baru detail paket.');
+        await sendMessage(ctx.chatId, lines.join('\n'), {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }],
+              [{ text: 'Menu XL', callback_data: 'xl:menu' }],
+            ],
+          },
+        });
+      } catch (err) {
+        await sendMessage(ctx.chatId, `Gagal ambil detail paket: ${err.message}`);
+        await showMenu(ctx);
+      }
     } else if (data === 'xl:logout') {
       sessions.delete(ctx.userId);
       reset(ctx.userId);
