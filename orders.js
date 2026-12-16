@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Order biaya admin paket khusus admin — modul bersama web Arkael Paket
+ * Order biaya admin + bayar digital markup — modul bersama web Arkael Paket
  * dan bot Telegram @unlimitedpaket_bot. Salinan file ini di folder web
  * dan folder bot harus identik, sama seperti smartfren.js.
  *
@@ -78,8 +78,37 @@ function sameSku(a, b) {
   return String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
 }
 
+/**
+ * Samakan alias field bot vs web supaya satu file order dibaca sama
+ * di kedua proses: name=packageName, price=basePrice. Untuk order
+ * digital, fee = payAmount (nominal unik persis yang harus masuk ke
+ * merchant admin); order biaya admin lama fee = biaya adminnya.
+ * uniqueCode diturunkan dari payAmount-total bila belum tersimpan.
+ */
+function normalize(order) {
+  if (!order || typeof order !== 'object') return order;
+  order.name = order.name || order.packageName || '';
+  order.packageName = order.packageName || order.name || '';
+  order.price = Number(order.price) || Number(order.basePrice) || 0;
+  order.basePrice = Number(order.basePrice) || order.price || 0;
+  order.markup = Number(order.markup) || 0;
+  order.total = Number(order.total) || Number(order.fee) || 0;
+  order.payAmount = Number(order.payAmount) || 0;
+  if (order.kind === 'digital' && order.payAmount > 0) order.fee = order.payAmount;
+  else order.fee = Number(order.fee) || 0;
+  order.uniqueCode = Number(order.uniqueCode)
+    || (order.payAmount > order.total ? order.payAmount - order.total : 0);
+  order.merchant = order.merchant || '';
+  if (order.xlBuy === undefined) order.xlBuy = null;
+  if (order.proofHash === undefined) order.proofHash = null;
+  if (order.telegramChatId === undefined) order.telegramChatId = null;
+  if (order.telegramUserId === undefined) order.telegramUserId = null;
+  if (order.reissuedAt === undefined) order.reissuedAt = null;
+  return order;
+}
+
 function clone(order) {
-  return order ? JSON.parse(JSON.stringify(order)) : null;
+  return order ? normalize(JSON.parse(JSON.stringify(order))) : null;
 }
 
 function createOrdersStore(options = {}) {
@@ -149,28 +178,53 @@ function createOrdersStore(options = {}) {
     return orders;
   }
 
-  function create({ mdn, sku, fee, kind, operator, name, price, markup, total }) {
+  function create(input = {}) {
+    const {
+      mdn, sku, fee, kind, operator, name, price, markup, total,
+      payAmount, merchant, telegramChatId, telegramUserId, xlBuy,
+    } = input;
     const orders = load();
     const createdMs = now();
+    // ttlMs per order (QRIS dinamis digital: 15 menit) menang atas default.
+    const orderTtlMs = Number(input.ttlMs) > 0 ? Number(input.ttlMs) : ttlMs;
     const order = {
       id: generateOrderId(new Set(orders.map((o) => o.id))),
       mdn: String(mdn || ''),
       sku: String(sku || ''),
-      fee: Number(fee) || 0,
+      // Digital: fee = payAmount (lihat normalize). Adminfee: biaya admin.
+      fee: kind === 'digital' && Number(payAmount) > 0 ? Number(payAmount) : Number(fee) || 0,
       kind: kind || 'adminfee',
       operator: operator || 'smartfren',
-      name: name || '',
-      price: Number(price) || 0,
+      name: name || input.packageName || '',
+      packageName: input.packageName || name || '',
+      price: Number(price) || Number(input.basePrice) || 0,
+      basePrice: Number(input.basePrice) || Number(price) || 0,
       markup: Number(markup) || 0,
       total: Number(total) || Number(fee) || 0,
+      uniqueCode: Number(input.uniqueCode)
+        || (Number(payAmount) > (Number(total) || Number(fee) || 0)
+          ? Number(payAmount) - (Number(total) || Number(fee) || 0) : 0),
+      // QRIS dinamis digital: nominal persis yang harus dibayar
+      // (total + unik 1..99) dan merchant tujuannya. Order lama/web
+      // tanpa field ini tetap terbaca (payAmount 0, merchant '').
+      payAmount: Number(payAmount) || 0,
+      merchant: merchant || '',
+      // Snapshot beli XL tanpa token (item_code saja); token segar
+      // diambil ulang saat paket dibelikan. Null untuk Smartfren.
+      xlBuy: xlBuy && typeof xlBuy === 'object' ? xlBuy : null,
       status: 'pending_proof',
       createdAt: new Date(createdMs).toISOString(),
-      expiresAt: new Date(createdMs + ttlMs).toISOString(),
+      expiresAt: new Date(createdMs + orderTtlMs).toISOString(),
       proofAt: null,
+      proofHash: null,
+      proofRef: null,
       decidedAt: null,
-      telegramChatId: null,
-      telegramUserId: null,
+      decidedBy: null,
+      buyState: null,
+      telegramChatId: telegramChatId ?? null,
+      telegramUserId: telegramUserId ?? null,
       usedAt: null,
+      reissuedAt: null,
     };
     orders.push(order);
     writeAll(orders);
@@ -186,14 +240,37 @@ function createOrdersStore(options = {}) {
 
   const PATCHABLE = [
     'status',
+    'fee',
+    'name',
+    'packageName',
+    'price',
+    'basePrice',
+    'markup',
+    'total',
+    'payAmount',
+    'uniqueCode',
+    'merchant',
+    'expiresAt',
+    'reissuedAt',
+    'xlBuy',
     'proofAt',
+    'proofHash',
+    'proofRef',
     'decidedAt',
+    'decidedBy',
+    'buyState',
     'telegramChatId',
     'telegramUserId',
     'usedAt',
   ];
 
-  function update(id, patch) {
+  /**
+   * Update patchable fields. options.ifStatus (string/array): hanya
+   * bila status sekarang cocok, selain itu null tanpa mengubah apa
+   * pun — dipakai web menerbitkan ulang QR pending tanpa menimpa
+   * order yang baru saja bukti masuk/disetujui admin di bot.
+   */
+  function update(id, patch, options = {}) {
     if (patch && patch.status !== undefined && !STATUSES.includes(patch.status)) {
       throw new TypeError(`Status order tidak dikenal: ${patch.status}`);
     }
@@ -201,9 +278,14 @@ function createOrdersStore(options = {}) {
     const orders = load();
     const order = orders.find((o) => String(o.id).toUpperCase() === wanted);
     if (!order) return null;
+    if (options && options.ifStatus !== undefined) {
+      const allowed = Array.isArray(options.ifStatus) ? options.ifStatus : [options.ifStatus];
+      if (!allowed.includes(order.status)) return null;
+    }
     for (const key of PATCHABLE) {
       if (patch && patch[key] !== undefined) order[key] = patch[key];
     }
+    normalize(order);
     writeAll(orders);
     return clone(order);
   }
@@ -234,11 +316,43 @@ function createOrdersStore(options = {}) {
     return update(id, { status: 'used', usedAt: new Date(now()).toISOString() });
   }
 
+  /**
+   * Pindah status hanya bila status sekarang termasuk fromStatuses.
+   * Ini kunci satu-order-satu-kali-pakai untuk persetujuan otomatis
+   * screenshot vs tombol admin yang bisa balapan: yang kalah dapat
+   * null dan tidak boleh memproses order yang sama dua kali.
+   */
+  function transition(id, fromStatuses, patch) {
+    if (patch && patch.status !== undefined && !STATUSES.includes(patch.status)) {
+      throw new TypeError(`Status order tidak dikenal: ${patch.status}`);
+    }
+    const wanted = String(id || '').trim().toUpperCase();
+    const orders = load();
+    const order = orders.find((o) => String(o.id).toUpperCase() === wanted);
+    if (!order || !fromStatuses.includes(order.status)) return null;
+    for (const key of PATCHABLE) {
+      if (patch && patch[key] !== undefined) order[key] = patch[key];
+    }
+    normalize(order);
+    writeAll(orders);
+    return clone(order);
+  }
+
+  /** Order yang sudah memakai hash screenshot ini (anti pakai ulang). */
+  function findByProofHash(hash) {
+    if (!hash) return null;
+    const order = load().find((o) => o.proofHash && o.proofHash === hash);
+    return clone(order || null);
+  }
+
   function all() {
     return load().map(clone);
   }
 
-  return { file, create, get, update, findActive, findApprovedUnused, markUsed, all };
+  return {
+    file, create, get, update, transition, findByProofHash,
+    findActive, findApprovedUnused, markUsed, all,
+  };
 }
 
 module.exports = {

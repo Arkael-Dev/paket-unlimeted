@@ -39,13 +39,19 @@ function createAdminFeeHandler(deps) {
     answerCallback,
     editCaption,
     formatRp,
+    // Alur digital QRIS dinamis (bot.js): onDigitalProof(msg, order|null)
+    // mengembalikan true bila foto ditangani (cek vision otomatis /
+    // diteruskan admin). onDigitalApproved(order) dipanggil sesudah
+    // admin menyetujui manual supaya paket langsung dibelikan.
+    onDigitalProof,
+    onDigitalApproved,
   } = deps;
 
   function isDigital(order) { return order && order.kind === 'digital'; }
   function proofCaption(order, from) {
     if (isDigital(order)) {
       const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
-      return ['Bukti bayar digital admin ' + (order.operator === 'xl' ? 'XL' : 'Smartfren'), '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Harga paket: ${formatRp(order.price)}`, `Total dibayar: ${formatRp(order.total)}`, `Pengirim: ${username} (ID ${from ? from.id : '-'})`, '', 'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui admin membelikan paketnya.'].join('\n');
+      return ['Bukti bayar digital admin ' + (order.operator === 'xl' ? 'XL' : 'Smartfren'), '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Harga paket: ${formatRp(order.price)}`, `Total: ${formatRp(order.total)}`, `Nominal unik QRIS ${order.merchant === 'shopee' ? 'ShopeePay' : 'GoPay'}: ${formatRp(order.payAmount || order.total)}`, `Pengirim: ${username} (ID ${from ? from.id : '-'})`, '', 'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui bot membuatkan QRIS paket operator untuk dibayar admin dari uang pembeli.'].join('\n');
     }
     const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
     return [
@@ -63,7 +69,7 @@ function createAdminFeeHandler(deps) {
 
   function decisionCaption(order, approved) {
     if (isDigital(order)) {
-      return ['Bukti bayar digital admin', '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Total: ${formatRp(order.total)}`, '', approved ? 'Keputusan: DISETUJUI. Belikan paketnya ke nomor pembeli.' : 'Keputusan: DITOLAK.'].join('\n');
+      return ['Bukti bayar digital admin', '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Nominal unik: ${formatRp(order.payAmount || order.total)}`, '', approved ? 'Keputusan: DISETUJUI. Bot membuatkan QRIS paket operatornya.' : 'Keputusan: DITOLAK.'].join('\n');
     }
     return [
       'Bukti biaya admin paket khusus admin',
@@ -89,6 +95,11 @@ function createAdminFeeHandler(deps) {
       return;
     }
     const orderId = extractOrderId(msg.caption || '');
+    if (!orderId && typeof onDigitalProof === 'function') {
+      // Screenshot tanpa caption kode: cocokkan dari nominal unik
+      // order digital pending milik pengirim (pola Clipper).
+      if (await onDigitalProof(msg, null)) return;
+    }
     if (!orderId) {
       await sendMessage(
         chatId,
@@ -97,6 +108,10 @@ function createAdminFeeHandler(deps) {
       return;
     }
     const order = orders.get(orderId);
+    if (order && isDigital(order) && typeof onDigitalProof === 'function') {
+      await onDigitalProof(msg, order);
+      return;
+    }
     if (!order) {
       await sendMessage(
         chatId,
@@ -203,6 +218,10 @@ function createAdminFeeHandler(deps) {
       return true;
     }
     const order = orders.get(orderId);
+    if (order && isDigital(order) && typeof onDigitalProof === 'function') {
+      await onDigitalProof(msg, order);
+      return;
+    }
     if (!order) {
       await answerCallback(cb.id, 'Order tidak ditemukan.', true).catch(() => {});
       return true;
@@ -216,10 +235,21 @@ function createAdminFeeHandler(deps) {
       return true;
     }
     const approved = action === 'approve';
-    const updated = orders.update(order.id, {
-      status: approved ? 'approved' : 'rejected',
-      decidedAt: new Date().toISOString(),
-    });
+    // transition: hanya dari proof_received, anti keputusan ganda.
+    const updated = orders.transition
+      ? orders.transition(order.id, ['proof_received'], {
+        status: approved ? 'approved' : 'rejected',
+        decidedAt: new Date().toISOString(),
+        decidedBy: 'admin',
+      })
+      : orders.update(order.id, {
+        status: approved ? 'approved' : 'rejected',
+        decidedAt: new Date().toISOString(),
+      });
+    if (!updated) {
+      await answerCallback(cb.id, 'Order sudah diproses.', true).catch(() => {});
+      return true;
+    }
     await answerCallback(cb.id, approved ? 'Disetujui.' : 'Ditolak.').catch(() => {});
     const chatId = cb.message && cb.message.chat ? cb.message.chat.id : null;
     const messageId = cb.message ? cb.message.message_id : null;
@@ -229,7 +259,7 @@ function createAdminFeeHandler(deps) {
     if (updated.telegramChatId) {
       const text = isDigital(updated)
         ? (approved
-          ? `Pembayaran digital untuk kode order ${updated.id} disetujui. Admin membelikan paket ${updated.name || updated.sku} ke nomor kamu. Tunggu konfirmasi paket aktif.`
+          ? `Pembayaran digital untuk kode order ${updated.id} disetujui. Paket ${updated.name || updated.sku} sedang dibelikan ke nomor kamu. Tunggu konfirmasi paket aktif.`
           : `Pembayaran digital untuk kode order ${updated.id} ditolak admin. Periksa bukti pembayaranmu dan buat order baru bila perlu.`)
         : approved
         ? `Pembayaran biaya admin untuk kode order ${updated.id} disetujui. Tekan tombol Aktifkan Paket (Potong Pulsa) di bawah untuk mengaktifkan paket langsung dari bot ini, atau kembali ke web Arkael Paket (arkaelpaket.us.ci), buka detail paketnya, lalu tekan Bayar Potong Pulsa. Persetujuan ini hanya sekali pakai; sesudah paket aktif, membeli lagi harus bayar biaya admin lagi.`
@@ -244,6 +274,11 @@ function createAdminFeeHandler(deps) {
           }
         : {};
       await sendMessage(updated.telegramChatId, text, extra).catch(() => {});
+    }
+    if (approved && isDigital(updated) && typeof onDigitalApproved === 'function') {
+      // Paket dibelikan sekarang juga (QRIS operator ke admin), bukan
+      // menunggu admin ingat. Gagal di sini tidak membatalkan persetujuan.
+      await onDigitalApproved(updated).catch(() => {});
     }
     return true;
   }

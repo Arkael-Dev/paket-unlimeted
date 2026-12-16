@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const sf = require('./smartfren');
 const catalog = require('./catalog');
 const {
@@ -29,12 +30,16 @@ const {
   mysfDeeplink,
 } = require('./botutil');
 const { createStore } = require('./store');
-const { createOrdersStore } = require('./orders');
+const { createOrdersStore, extractOrderId } = require('./orders');
 const { createAdminFeeHandler, INSTRUCTIONS: ADMIN_FEE_INSTRUCTIONS } = require('./adminfee');
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 const { detectOperator } = require('./operator');
-const { createXlHandler, createXlSessionsStore } = require('./xl');
-const { createDigitalOrder, digitalCaption, digitalTotal, QRIS_ADMIN_URL } = require('./digitalpay');
+const { createXlHandler, createXlSessionsStore, xlApi } = require('./xl');
+const {
+  createDigitalOrder, digitalCaption, digitalTotal, merchantLabel, evaluateProof,
+} = require('./digitalpay');
+const { merchantsFromEnv, dynamicPayload } = require('./qrisdyn');
+const { readProof } = require('./proofvision');
 const { aiConfig, askAi, pendingDigitalOrders, pendingSummaryText } = require('./arkaelai');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
@@ -264,6 +269,10 @@ const adminFee = createAdminFeeHandler({
   answerCallback,
   editCaption,
   formatRp: sf.formatRp,
+  // Digital QRIS dinamis: bukti dicek vision otomatis, ragu ke admin;
+  // persetujuan manual admin juga langsung membelikan paketnya.
+  onDigitalProof: (msg, order) => handleDigitalProof(msg, order),
+  onDigitalApproved: (order) => buyDigitalPackage(order),
 });
 
 /* Sesi pengguna biasa tersimpan terenkripsi per pengguna Telegram di
@@ -286,29 +295,464 @@ const buyer = createBuyerHandler({
 });
 
 
+/* Bayar Digital Admin: pembeli memilih merchant QRIS dinamis
+ * (GoPay/ShopeePay dari env, pola Clipper), order dibuat dengan
+ * nominal unik total+1..99 berlaku 15 menit, QR PNG dinamis dikirim.
+ * Env payload kosong = pesan jujur belum diaktifkan, TIDAK fallback
+ * diam-diam ke foto QRIS statis. */
 async function sendDigitalOrder(ctx, info) {
-  const order = createDigitalOrder(orders, info);
-  const caption = digitalCaption(order, sf.formatRp);
-  try {
-    await tg('sendPhoto', { chat_id: ctx.chatId, photo: QRIS_ADMIN_URL, caption: truncate(caption, 1000) });
-  } catch {
-    await sendMessage(ctx.chatId, caption + '\n\nGambar QRIS admin gagal dimuat, buka web Arkael Paket untuk melihat QRIS adminnya.');
+  const merchants = merchantsFromEnv(env);
+  const keys = Object.keys(merchants);
+  if (!keys.length) {
+    await sendMessage(
+      ctx.chatId,
+      'QRIS dinamis belum diaktifkan admin. Bayar Digital Admin belum bisa dipakai sekarang, pakai potong pulsa atau hubungi admin.',
+      { reply_markup: backToMenuKeyboard() },
+    );
+    return null;
   }
+  stateFor(ctx.userId).pendingDigital = { ...info, at: Date.now() };
+  const total = digitalTotal(info.price);
+  await sendMessage(
+    ctx.chatId,
+    [
+      `Bayar Digital Admin ${info.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      '',
+      `Paket: ${info.name || info.sku}`,
+      `Harga paket: ${sf.formatRp(info.price)}`,
+      `Biaya layanan: ${sf.formatRp(total - Number(info.price || 0))}`,
+      `Total: ${sf.formatRp(total)} (ditambah nominal unik 1-99 rupiah)`,
+      '',
+      'Pilih QRIS pembayaran. Keduanya bisa discan dari aplikasi apa saja (GoPay, ShopeePay, DANA, OVO, m-banking). QR berlaku 15 menit.',
+    ].join('\n'),
+    {
+      reply_markup: {
+        inline_keyboard: [
+          ...keys.map((key) => [{
+            text: `QRIS ${merchants[key].label}${merchants[key].merchantName ? ` (${merchants[key].merchantName})` : ''}`,
+            callback_data: `digital_merchant:${key}`,
+          }]),
+          [{ text: 'Batal', callback_data: 'batal' }],
+        ],
+      },
+    },
+  );
+  return null;
+}
+
+async function createAndSendDigitalOrder(ctx, merchantKey) {
+  const st = stateFor(ctx.userId);
+  const info = st.pendingDigital;
+  if (!info || Date.now() - info.at > 15 * 60 * 1000) {
+    st.pendingDigital = null;
+    await sendMessage(ctx.chatId, 'Pilihan paket sudah kedaluwarsa. Pilih paketnya lagi dari menu.', {
+      reply_markup: backToMenuKeyboard(),
+    });
+    return null;
+  }
+  const merchant = merchantsFromEnv(env)[merchantKey];
+  if (!merchant) {
+    await sendMessage(
+      ctx.chatId,
+      'QRIS dinamis belum diaktifkan admin untuk merchant itu. Pilih merchant lain atau hubungi admin.',
+      { reply_markup: backToMenuKeyboard() },
+    );
+    return null;
+  }
+  const order = createDigitalOrder(orders, {
+    ...info,
+    merchant: merchantKey,
+    telegramChatId: ctx.chatId,
+    telegramUserId: ctx.userId,
+  });
+  if (!order) {
+    await sendMessage(ctx.chatId, 'Antrean pembayaran penuh, coba lagi sebentar.', {
+      reply_markup: backToMenuKeyboard(),
+    });
+    return null;
+  }
+  st.pendingDigital = null;
+  const png = xlApi.qrPngBuffer(dynamicPayload(merchant.payload, order.payAmount));
+  await sendPhotoBuffer(
+    ctx.chatId,
+    png,
+    digitalCaption(order, sf.formatRp),
+    'image/png',
+    {},
+    'qris-dinamis.png',
+  );
   return order;
 }
 
 /* Modul XL (xl.js) mengikuti alur fork Ah-Si-Ata, khusus owner
  * untuk tes. Pengguna lain tidak bisa memakai XL.
  * Smartfren tidak disentuh. */
+const xlSessions = createXlSessionsStore({ secret: SESSION_SECRET });
 const xl = createXlHandler({
   ownerId: OWNER_ID,
   sendMessage,
   sendPhoto: sendQrPhoto,
   answerCallback,
-  sessions: createXlSessionsStore({ secret: SESSION_SECRET }),
+  sessions: xlSessions,
   formatRp: sf.formatRp,
   onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'xl', ...info }),
 });
+
+/* ---------------- bukti digital otomatis (vision) ---------------- */
+
+const digitalProofHits = new Map();
+const digitalBuyLocks = new Set();
+
+function digitalProofRateOk(userId) {
+  const now = Date.now();
+  const hits = (digitalProofHits.get(String(userId)) || []).filter((t) => now - t < 60000);
+  if (hits.length >= 4) return false;
+  hits.push(now);
+  digitalProofHits.set(String(userId), hits);
+  return true;
+}
+
+async function downloadTelegramPhoto(msg) {
+  const photos = Array.isArray(msg.photo) ? msg.photo : [];
+  const largest = photos[photos.length - 1];
+  if (!largest) return null;
+  const file = await tg('getFile', { file_id: largest.file_id });
+  if (!file || !file.file_path || (file.file_size || 0) > 5 * 1024 * 1024) return null;
+  const res = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`, {
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) return null;
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (buffer.length > 4 * 1024 * 1024) return null;
+  const ext = String(file.file_path.split('.').pop() || '').toLowerCase();
+  const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  return { buffer, mime, fileId: largest.file_id };
+}
+
+function visionSummary(vision, evaluation) {
+  if (!vision) return 'Vision: tidak terbaca / belum aktif.';
+  return [
+    `Vision: status=${vision.status || '?'}`,
+    `nominal=${evaluation.amount || '?'}`,
+    evaluation.total && evaluation.total !== evaluation.amount ? `total=${evaluation.total}` : '',
+    `penerima=${String(vision.merchant || '?').slice(0, 40)}`,
+    `waktu=${vision.datetime || '?'}`,
+    `ref=${String(vision.ref || '?').slice(0, 40)}`,
+  ].filter(Boolean).join(', ');
+}
+
+/**
+ * Screenshot bukti order digital. Cocok persis (nominal unik +
+ * merchant tujuan + berhasil + waktu + belum kedaluwarsa + hash
+ * belum pernah dipakai) = otomatis disetujui dan paket dibelikan.
+ * Selain itu diteruskan ke admin dengan tombol Setujui/Tolak.
+ * Mengembalikan true bila foto ditangani di sini.
+ */
+async function handleDigitalProof(msg, orderArg) {
+  const chatId = msg.chat.id;
+  const userId = msg.from.id;
+  let order = orderArg || null;
+  if (!order) {
+    const candidates = orders.all().filter((o) => o.kind === 'digital'
+      && o.status === 'pending_proof'
+      && String(o.telegramUserId) === String(userId));
+    if (!candidates.length) return false;
+    order = candidates.length === 1 ? candidates[0] : null;
+    if (!order) {
+      // Banyak order pending: tentukan dari nominal vision di bawah.
+      order = { __candidates: candidates };
+    }
+  }
+  if (!order.__candidates) {
+    if (order.telegramUserId != null && String(order.telegramUserId) !== String(userId)) {
+      await sendMessage(chatId, 'Order ini bukan milik kamu, bukti ditolak.');
+      return true;
+    }
+    if (order.status === 'proof_received') {
+      await sendMessage(chatId, `Bukti untuk kode order ${order.id} sudah diterima dan sedang dicek admin. Tidak perlu kirim ulang, jangan bayar ulang.`);
+      return true;
+    }
+    if (order.status === 'approved') {
+      await sendMessage(chatId, `Kode order ${order.id} sudah disetujui. Paket sedang dibelikan ke nomor kamu, tunggu konfirmasinya.`);
+      return true;
+    }
+    if (order.status === 'used') {
+      await sendMessage(chatId, `Kode order ${order.id} sudah dipakai untuk pembelian paket.`);
+      return true;
+    }
+    if (order.status === 'rejected') {
+      await sendMessage(chatId, `Kode order ${order.id} sudah ditolak admin. Buat order baru bila ingin membeli lagi.`);
+      return true;
+    }
+  }
+  if (!digitalProofRateOk(userId)) {
+    await sendMessage(chatId, 'Terlalu sering mengirim bukti, tunggu semenit lalu coba lagi.');
+    return true;
+  }
+  const photo = await downloadTelegramPhoto(msg).catch(() => null);
+  if (!photo) {
+    await sendMessage(chatId, 'Gambar bukti tidak bisa diambil (maksimal 5 MB). Kirim ulang sebagai foto atau screenshot.');
+    return true;
+  }
+  const proofHash = crypto.createHash('sha256').update(photo.buffer).digest('hex');
+  const reused = orders.findByProofHash(proofHash);
+  if (reused) {
+    await sendMessage(chatId, 'Gambar bukti ini sudah pernah dipakai. Kirim screenshot bukti pembayaran yang asli untuk order ini.');
+    return true;
+  }
+  await sendMessage(chatId, 'Bukti diterima, sedang dicek otomatis. Tunggu sebentar, jangan bayar ulang.').catch(() => {});
+  let vision = null;
+  let visionFailed = false;
+  try {
+    vision = await readProof(env, photo.buffer, photo.mime);
+  } catch {
+    visionFailed = true;
+  }
+  if (order.__candidates) {
+    const amounts = vision
+      ? [vision.amount, vision.total].map((v) => Number(v) || 0).filter(Boolean)
+      : [];
+    order = order.__candidates.find((o) => amounts.includes(Number(o.payAmount)))
+      || order.__candidates[0];
+  }
+  const merchant = merchantsFromEnv(env)[order.merchant] || null;
+  const evaluation = vision
+    ? evaluateProof(order, vision, merchant)
+    : {
+      ok: false,
+      amount: 0,
+      total: 0,
+      reasons: [visionFailed
+        ? 'vision gagal membaca screenshot'
+        : 'cek bukti otomatis belum diaktifkan admin (env Arkael AI kosong)'],
+    };
+  const proofRef = vision && vision.ref
+    ? String(vision.ref).replace(/\s/g, '').slice(0, 60)
+    : null;
+  if (proofRef && proofRef.length >= 6
+    && orders.all().some((o) => o.id !== order.id && o.proofRef === proofRef)) {
+    evaluation.ok = false;
+    evaluation.reasons.push('nomor referensi sudah pernah dipakai');
+  }
+  const nowIso = new Date().toISOString();
+  if (evaluation.ok) {
+    const approved = orders.transition(order.id, ['pending_proof'], {
+      status: 'approved',
+      proofAt: nowIso,
+      proofHash,
+      proofRef,
+      decidedAt: nowIso,
+      decidedBy: 'vision',
+      telegramChatId: chatId,
+      telegramUserId: userId,
+    });
+    if (!approved) {
+      await sendMessage(chatId, 'Order ini sudah diproses. Jangan bayar ulang, tunggu konfirmasi paketnya.');
+      return true;
+    }
+    await sendMessage(
+      chatId,
+      `Pembayaran ${sf.formatRp(approved.payAmount)} cocok dan disetujui otomatis. Paket ${approved.name || approved.sku} sedang dibelikan ke nomor ${approved.mdn}.`,
+    ).catch(() => {});
+    await sendPhotoById(OWNER_ID, photo.fileId, [
+      'Bukti bayar digital lunas otomatis (vision)',
+      '',
+      `Kode order: ${approved.id}`,
+      `Operator: ${approved.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Nomor: ${approved.mdn}`,
+      `Paket: ${approved.name || approved.sku}`,
+      `Nominal unik: ${sf.formatRp(approved.payAmount)} via QRIS ${merchantLabel(approved)}`,
+      visionSummary(vision, evaluation),
+    ].join('\n')).catch(() => {});
+    await buyDigitalPackage(approved);
+    return true;
+  }
+  // Ragu / tidak cocok / kedaluwarsa: admin yang memutuskan.
+  const updated = orders.transition(order.id, ['pending_proof', 'expired'], {
+    status: 'proof_received',
+    proofAt: nowIso,
+    proofHash,
+    proofRef,
+    telegramChatId: chatId,
+    telegramUserId: userId,
+  });
+  if (!updated) {
+    await sendMessage(chatId, 'Order ini sudah diproses admin/sistem. Jangan bayar ulang.');
+    return true;
+  }
+  const caption = [
+    'Bukti bayar digital perlu dicek admin',
+    '',
+    `Kode order: ${updated.id}`,
+    `Operator: ${updated.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+    `Nomor: ${updated.mdn}`,
+    `Paket: ${updated.name || updated.sku}`,
+    `Nominal unik: ${sf.formatRp(updated.payAmount || updated.total)} via QRIS ${merchantLabel(updated)}`,
+    visionSummary(vision, evaluation),
+    `Alasan belum otomatis: ${evaluation.reasons.join('; ')}`,
+    '',
+    'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui bot membuatkan QRIS paket operator untuk dibayar admin dari uang pembeli.',
+  ].join('\n');
+  try {
+    await sendPhotoById(OWNER_ID, photo.fileId, caption, {
+      reply_markup: {
+        inline_keyboard: [[
+          { text: 'Setujui', callback_data: `fee:approve:${updated.id}` },
+          { text: 'Tolak', callback_data: `fee:reject:${updated.id}` },
+        ]],
+      },
+    });
+  } catch {
+    await sendMessage(OWNER_ID, caption).catch(() => {});
+  }
+  await sendMessage(
+    chatId,
+    `Bukti diterima tapi belum bisa dipastikan otomatis (${evaluation.reasons[0]}). Admin sudah diberi tahu dan akan mengecek. Jangan bayar ulang.`,
+  );
+  return true;
+}
+
+/* Belikan paket order digital yang sudah disetujui: QRIS paket
+ * operator dibuat dari sesi pembeli (Smartfren createQrisOrder /
+ * XL settle QRIS), QR-nya dikirim ke ADMIN untuk dibayar dari uang
+ * pembeli yang sudah masuk. Pulsa pembeli TIDAK dipotong dan
+ * pembeli tidak bayar dua kali. Order ditandai used sekali pakai
+ * sesudah QRIS operator berhasil dibuat (pola web Arkael Paket). */
+async function buyDigitalPackage(orderArg) {
+  const order = orderArg && orders.get(orderArg.id);
+  if (!order || order.kind !== 'digital' || order.status !== 'approved') return false;
+  if (digitalBuyLocks.has(order.id)) return false;
+  digitalBuyLocks.add(order.id);
+  try {
+    const result = order.operator === 'xl'
+      ? await buyXlDigitalPackage(order)
+      : await buySmartfrenDigitalPackage(order);
+    orders.markUsed(order.id);
+    orders.update(order.id, { buyState: 'qris_operator_dibuat' });
+    const ownerCaption = [
+      'QRIS paket operator untuk dibayar admin',
+      '',
+      `Kode order: ${order.id}`,
+      `Operator: ${order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Nomor pembeli: ${order.mdn}`,
+      `Paket: ${order.name || order.sku}`,
+      `Bayar tepat ${sf.formatRp(result.amount)} dari uang pembeli yang sudah masuk ke QRIS ${merchantLabel(order)}.`,
+      'Paket aktif otomatis ke nomor pembeli setelah QR ini dibayar. Jangan kirim QR ini ke pembeli, pembeli sudah bayar.',
+    ].join('\n');
+    if (result.qrBuffer) {
+      await sendPhotoBuffer(OWNER_ID, result.qrBuffer, ownerCaption, 'image/png', {}, 'qris-operator.png');
+    } else {
+      await sendQrPhoto(OWNER_ID, result.qrImage, ownerCaption);
+    }
+    if (order.telegramChatId) {
+      await sendMessage(
+        order.telegramChatId,
+        `Paket ${order.name || order.sku} sedang dibelikan ke nomor ${order.mdn}. Paket aktif otomatis setelah pembayaran paketnya selesai diproses admin, tunggu konfirmasi berikutnya.`,
+      ).catch(() => {});
+    }
+    if (result.reference && order.telegramChatId) {
+      pollQris(
+        { chatId: order.telegramChatId, userId: order.telegramUserId },
+        { reference: result.reference, expiresAt: result.expiresAt || null },
+      ).catch(() => {});
+    }
+    return true;
+  } catch (err) {
+    const message = String((err && err.message) || err).slice(0, 200);
+    orders.update(order.id, { buyState: `gagal: ${message}` });
+    await sendMessage(OWNER_ID, [
+      'Pembelian paket digital gagal dibuatkan otomatis',
+      '',
+      `Kode order: ${order.id}`,
+      `Operator: ${order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Nomor pembeli: ${order.mdn}`,
+      `Paket: ${order.name || order.sku}`,
+      `Sebab: ${message}`,
+      '',
+      'Order tetap disetujui (belum used). Tekan Coba Lagi atau belikan manual, jangan minta pembeli bayar ulang.',
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [[{ text: 'Coba Lagi Belikan Paket', callback_data: `digital_retry:${order.id}` }]],
+      },
+    }).catch(() => {});
+    if (order.telegramChatId) {
+      await sendMessage(
+        order.telegramChatId,
+        'Pembayaranmu sudah disetujui, tapi pembelian paketnya belum berhasil dibuatkan otomatis. Admin menangani manual, jangan bayar ulang.',
+      ).catch(() => {});
+    }
+    return false;
+  } finally {
+    digitalBuyLocks.delete(order.id);
+  }
+}
+
+async function buySmartfrenDigitalPackage(order) {
+  const ctx = { chatId: order.telegramChatId, userId: order.telegramUserId };
+  const sess = await getSession(ctx);
+  if (sf.normalizeMdn(sess.mdn) !== sf.normalizeMdn(order.mdn)) {
+    throw new Error('Sesi Smartfren pembeli tidak sama dengan nomor order.');
+  }
+  const code = String(order.sku || '').replace(/^DIGITAL-SF-/, '');
+  const detail = await sf.getPackageDetail(sess.sessionId, code);
+  if (Number(detail.price) !== Number(order.price)) {
+    throw new Error(`Harga paket berubah (${sf.formatRp(order.price)} menjadi ${sf.formatRp(detail.price)}), perlu keputusan admin.`);
+  }
+  const account = await sf.getAccount(sess.sessionId, sess.mdn).catch(() => ({ locationName: '' }));
+  const qris = await sf.createQrisOrder(
+    sess.sessionId,
+    { code, name: detail.name || order.name, price: detail.price, productType: detail.productType },
+    sf.normalizeMdn(order.mdn),
+    account.locationName || '',
+  );
+  if (!qris.qrImage) throw new Error('QRIS paket Smartfren tidak mengembalikan gambar QR.');
+  return { qrImage: qris.qrImage, amount: qris.total, reference: qris.reference, expiresAt: qris.expiresAt };
+}
+
+async function buyXlDigitalPackage(order) {
+  const session = xlSessions.get(order.telegramUserId);
+  if (!session) throw new Error('Sesi XL pembeli tidak ada, pembeli perlu login XL lagi.');
+  const digits = (v) => String(v || '').replace(/\D/g, '').replace(/^0/, '62');
+  if (digits(session.phone || session.msisdn) !== digits(order.mdn)) {
+    throw new Error('Sesi XL pembeli tidak sama dengan nomor order.');
+  }
+  const xlBuy = order.xlBuy;
+  if (!xlBuy || !Array.isArray(xlBuy.items) || !xlBuy.items.length) {
+    throw new Error('Data item XL order ini tidak tersimpan (order lama/web), belikan manual.');
+  }
+  const items = [];
+  for (const item of xlBuy.items) {
+    const pkg = await xlApi.getPackage(session, xlSessions, order.telegramUserId, item.item_code);
+    const option = pkg.package_option || {};
+    items.push({
+      item_code: option.package_option_code || item.item_code,
+      product_type: '',
+      item_price: Number(option.price || 0),
+      item_name: option.name || order.name || '',
+      tax: 0,
+      token_confirmation: pkg.token_confirmation || '',
+    });
+  }
+  const amount = xlApi.resolveAmount(items, xlBuy.overwriteAmount ?? -1, xlBuy.amountIdx ?? -1);
+  if (amount !== Number(order.price)) {
+    throw new Error(`Harga paket XL berubah (${sf.formatRp(order.price)} menjadi ${sf.formatRp(amount)}), perlu keputusan admin.`);
+  }
+  const res = await xlApi.settle(session, xlSessions, order.telegramUserId, {
+    items,
+    paymentFor: xlBuy.paymentFor || 'BUY_PACKAGE',
+    method: 'QRIS',
+    overwriteAmount: xlBuy.overwriteAmount ?? -1,
+    tokenConfirmationIdx: xlBuy.tokenConfirmationIdx ?? 0,
+    amountIdx: xlBuy.amountIdx ?? -1,
+  });
+  if (!res || res.status !== 'SUCCESS') {
+    throw new Error('Settlement QRIS XL ditolak server.');
+  }
+  const transactionCode = res.data && res.data.transaction_code;
+  if (!transactionCode) throw new Error('Transaksi QRIS XL dibuat tapi kodenya kosong dari server.');
+  const qrCode = await xlApi.getQrisCode(session, xlSessions, order.telegramUserId, transactionCode);
+  return { qrBuffer: xlApi.qrPngBuffer(qrCode), amount };
+}
 
 /* ---------------- state & sesi ---------------- */
 
@@ -1706,14 +2150,20 @@ async function handleMessage(msg) {
   if (!isOwnerCtx(ctx)) {
     // Pengguna biasa: alur aktivasi pembeli yang sedang jalan
     // (nomor/OTP paket khusus admin) didahulukan, foto selalu masuk
-    // alur bukti biaya admin, sisanya menu yang sama seperti owner
-    // dengan sesi nomornya sendiri.
+    // alur bukti (biaya admin / digital QRIS dinamis), sisanya menu
+    // yang sama seperti owner dengan sesi nomornya sendiri.
     if (await buyer.handleMessage(msg)) return;
     const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
     if (hasPhoto) {
       await adminFee.handleNonOwnerMessage(msg);
       return;
     }
+  } else if (Array.isArray(msg.photo) && msg.photo.length > 0
+    && extractOrderId(msg.caption || '')) {
+    // Owner mengirim screenshot bukti berkode order (mis. tes alur
+    // digital sendiri): masuk alur bukti yang sama.
+    await adminFee.handleNonOwnerMessage(msg);
+    return;
   }
   const text = (msg.text || '').trim();
   const st = stateFor(ctx.userId);
@@ -1942,6 +2392,14 @@ async function handleCallback(cb) {
       await handleBuyPulsaConfirm(ctx);
     } else if (data === 'confirm_pulsa') {
       await handleConfirmPulsa(ctx);
+    } else if ((m = data.match(/^digital_merchant:(gopay|shopee)$/))) {
+      await createAndSendDigitalOrder(ctx, m[1]);
+    } else if ((m = data.match(/^digital_retry:(AP-[A-Z0-9]{6})$/))) {
+      if (!isOwnerCtx(ctx)) {
+        await sendMessage(chatId, 'Tombol coba lagi ini khusus admin.');
+      } else {
+        await buyDigitalPackage(orders.get(m[1]));
+      }
     } else if (data === 'buy_digital') {
       const sess = await ensureSession(ctx);
       if (sess && st.pkg && !adminGateBlocked(ctx, st.pkg)) {

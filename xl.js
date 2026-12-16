@@ -2050,6 +2050,16 @@ function createXlHandler(deps) {
             sku: buy.items.map((i) => i.item_code).join('+'),
             name: buy.name,
             price: resolveAmount(buy.items, buy.overwriteAmount, buy.amountIdx),
+            // Snapshot untuk membelikan paket sesudah bukti cocok.
+            // token_confirmation TIDAK disimpan; diambil segar ulang
+            // dari getPackage tiap item saat settlement QRIS dibuat.
+            xlBuy: {
+              items: buy.items.map((i) => ({ item_code: i.item_code })),
+              paymentFor: buy.paymentFor,
+              overwriteAmount: buy.overwriteAmount,
+              tokenConfirmationIdx: buy.tokenConfirmationIdx,
+              amountIdx: buy.amountIdx,
+            },
           });
         }
       } else if (data === 'xl:buy:BALANCE' || data === 'xl:buy:QRIS') {
