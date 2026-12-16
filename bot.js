@@ -283,7 +283,7 @@ const buyer = createBuyerHandler({
   formatRp: sf.formatRp,
 });
 
-/* Modul tes XL khusus owner (xl.js): login OTP, profil, kuota.
+/* Modul XL (xl.js): login OTP, profil, kuota.
  * Smartfren tidak disentuh. */
 const xl = createXlHandler({
   ownerId: OWNER_ID,
@@ -1680,8 +1680,7 @@ async function handleMessage(msg) {
       await handleTembak(ctx);
     } else if (cmd === '/xl') {
       st.step = null;
-      if (isOwnerCtx(ctx)) await xl.showMenu(ctx);
-      else await showMenu(ctx, 'Modul XL ini khusus owner.');
+      await xl.showMenu(ctx);
     } else if (cmd === '/login') {
       await startLogin(ctx);
     } else if (cmd === '/logout' || cmd === '/keluar') {

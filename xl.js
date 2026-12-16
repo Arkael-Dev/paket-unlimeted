@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Modul tes XL khusus owner. Alur login OTP SMS myXL ditulis ulang
+ * Modul XL. Alur login OTP SMS myXL ditulis ulang
  * dari referensi EnQuota (src/providers/xl.ts). Belum terbukti live;
- * menu ini untuk tes manual owner: login, profil/saldo, kuota.
+ * login, profil/saldo, kuota, katalog, beli paket.
  * Sesi terenkripsi per Telegram ID di data/xl-sessions.enc.
  * Smartfren tidak disentuh.
  */
@@ -469,7 +469,7 @@ function createXlHandler(deps) {
 
   async function showMenu(ctx) {
     const session = sessions.get(ctx.userId);
-    const lines = ['XL (Tes)'];
+    const lines = ['XL'];
     if (session) {
       lines.push(`Sudah login: ${session.phone}`);
     } else {
@@ -781,7 +781,7 @@ function createXlHandler(deps) {
       } catch (err) { await sendMessage(ctx.chatId, `Gagal beli: ${err.message}`); }
       await showMenu(ctx);
     } else if (data.startsWith('xl:buyqris:') || data.startsWith('xl:buyewallet:') || data.startsWith('xl:buyredeem:')) {
-      await sendMessage(ctx.chatId, 'Jalur ini dibuka dari detail paket. Settlement QRIS/e-wallet/tukar poin mengikuti fork, tes potong pulsa dulu sampai payment-methods terbukti.');
+      await sendMessage(ctx.chatId, 'Jalur ini dibuka dari detail paket. Settlement QRIS/e-wallet/tukar poin mengikuti fork, potong pulsa dulu.');
       await showMenu(ctx);
     } else if (data.startsWith('xl:hotpkg:')) {
       const session = sessions.get(ctx.userId);
