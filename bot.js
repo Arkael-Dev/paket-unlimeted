@@ -395,7 +395,6 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
     [
       { text: 'Login Smartfren', callback_data: 'login' },
-      { text: 'Login XL', callback_data: 'xl:login' },
     ],
     [{ text: 'Bantuan', callback_data: 'bantuan' }],
   ];
@@ -428,7 +427,7 @@ async function showMenu(ctx, prefix, options = {}) {
   lines.push(
     saved && saved.mdn
       ? `Nomor terhubung: ${saved.mdn}`
-      : 'Pilih operator: Smartfren atau XL.',
+      : 'Pilih operator: Smartfren.',
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
@@ -1671,7 +1670,6 @@ async function handleMessage(msg) {
   }
   const text = (msg.text || '').trim();
   const st = stateFor(ctx.userId);
-  if (await xl.handleMessage(msg)) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (cmd === '/start') {
