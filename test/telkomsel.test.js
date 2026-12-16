@@ -501,3 +501,40 @@ test('detail server selalu tampil atau detail kosong', () => {
     /secret-rahasia-9/,
   );
 });
+
+test('impor sesi web: parse persist double-encoded dan validasi profil', async () => {
+  const calls = [];
+  const fetchStub = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const isBalance = String(url).includes('profile-balance');
+    const isLoyalty = String(url).includes('loyalty');
+    const data = isBalance
+      ? { balance: '50000', expiry_date: '2027-01-01' }
+      : isLoyalty
+        ? { profiles: {} }
+        : { name: { firstName: 'Owner' } };
+    return {
+      status: 200,
+      text: async () => JSON.stringify({ status: '00000', data }),
+      headers: { get: () => '', getSetCookie: () => [] },
+    };
+  };
+  const provider = createTelkomselProvider({ fetch: fetchStub });
+  const paste = JSON.stringify({
+    accessToken: JSON.stringify('access-web-9'),
+    idToken: JSON.stringify('id-web-9'),
+    refreshToken: JSON.stringify('refresh-web-9'),
+  });
+  const { session, profile } = await provider.importWebSession(paste, '081234567890');
+  assert.equal(session.phone, '6281234567890');
+  assert.equal(session.source, 'web-import');
+  assert.equal(profile.balance, 50000);
+  assert.match(session.accessAuth, /^Bearer /);
+  assert.equal(session.accessAuth.includes('Bearer Bearer'), false);
+  // Header API tidak dobel Bearer dan membawa nomor login.
+  const profileReq = calls.find((c) => c.url.includes('getprofile'));
+  assert.equal(profileReq.init.headers['web-msisdn'], '6281234567890');
+  assert.equal(profileReq.init.headers.accessauthorization.startsWith('Bearer Bearer'), false);
+  await assert.rejects(() => provider.importWebSession('bukan json', '081234567890'));
+  await assert.rejects(() => provider.importWebSession('{"accessToken":"x"}', '081234567890'));
+});

@@ -771,9 +771,91 @@ function createTelkomselProvider(options = {}) {
     };
   }
 
+  /**
+   * Baca tempelan sesi web dari owner. Format yang diterima:
+   * JSON {accessToken,idToken,refreshToken} dari bookmarklet, atau
+   * isi mentah localStorage persist:client (nilai double-encoded).
+   * Nilai token tidak pernah dicetak ke log/pesan.
+   */
+  function parseWebSession(text) {
+    let obj = null;
+    try {
+      obj = JSON.parse(String(text || '').trim());
+    } catch {
+      obj = null;
+    }
+    if (!obj || typeof obj !== 'object') {
+      throw new TelkomselError('Tempelan sesi tidak terbaca. Tempel hasil bookmarklet apa adanya.');
+    }
+    const pick = (key) => {
+      let value = obj[key];
+      if (typeof value === 'string') {
+        try {
+          const parsed = JSON.parse(value);
+          if (typeof parsed === 'string') value = parsed;
+        } catch {
+          /* nilai apa adanya */
+        }
+      }
+      return typeof value === 'string' ? value.trim() : '';
+    };
+    const accessToken = pick('accessToken') || pick('access_token');
+    const idToken = pick('idToken') || pick('id_token');
+    const refreshToken = pick('refreshToken') || pick('refresh_token');
+    if (!accessToken || !idToken) {
+      throw new TelkomselError(
+        'Tempelan tidak berisi accessToken dan idToken. Pastikan login MyTelkomsel dulu, lalu jalankan bookmarklet-nya.',
+      );
+    }
+    // Nomor dari klaim idToken bila ada; kalau tidak, owner diminta
+    // nomornya terpisah oleh handler.
+    let phone = '';
+    const parts = idToken.split('.');
+    if (parts.length === 3) {
+      try {
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        for (const key of ['phone_number', 'msisdn', 'phone', 'preferred_username']) {
+          const normalized = normalizePhone(String(claims[key] || ''));
+          if (normalized) {
+            phone = normalized;
+            break;
+          }
+        }
+      } catch {
+        phone = '';
+      }
+    }
+    return { accessToken, idToken, refreshToken, phone };
+  }
+
+  /** Bangun sesi bot dari token web; validasi profil sebelum simpan. */
+  async function importWebSession(text, phoneHint) {
+    const parsed = parseWebSession(text);
+    const phone = parsed.phone || normalizePhone(phoneHint || '');
+    if (!phone) {
+      throw new TelkomselError('Nomor tidak terbaca dari sesi. Kirim nomor Telkomsel-nya dulu.', 'IMPORT_NEED_PHONE');
+    }
+    const headerValues = authHeaderValues(parsed.accessToken, parsed.idToken);
+    const session = {
+      phone,
+      accessAuth: headerValues.accessAuth,
+      authorization: headerValues.authorization,
+      refreshToken: parsed.refreshToken || '',
+      xDevice: randomDeviceId(),
+      webAppVersion: WEB_APP_VERSION,
+      savedAt: new Date().toISOString(),
+      source: 'web-import',
+    };
+    // Sesi hanya dianggap sah bila API profil menerimanya.
+    const profile = await getFullProfile(session);
+    return { session, profile };
+  }
+
   return {
     requestOtp,
     submitOtp,
+    parseWebSession,
+    importWebSession,
     getProfile,
     getBalance,
     getLoyalty,
@@ -932,6 +1014,7 @@ function createTelkomselHandler(deps) {
     } else {
       rows.push([{ text: 'Login Telkomsel', callback_data: 'ts:login' }]);
     }
+    rows.push([{ text: 'Impor Sesi Web', callback_data: 'ts:import' }]);
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
     return { inline_keyboard: rows };
   }
@@ -1092,6 +1175,76 @@ function createTelkomselHandler(deps) {
     sessions.set(ctx.userId, session);
     reset(ctx.userId);
     await showMenu(ctx, `Login Telkomsel berhasil. Nomor terhubung: ${session.phone}`);
+  }
+
+  const IMPORT_BOOKMARKLET =
+    "javascript:(()=>{const p=JSON.parse(localStorage.getItem('persist:client')||'{}');" +
+    "const g=k=>{try{return JSON.parse(p[k])}catch(e){return p[k]}};" +
+    "prompt('Salin lalu tempel ke bot:',JSON.stringify({accessToken:g('accessToken')," +
+    "idToken:g('idToken'),refreshToken:g('refreshToken')}))})()";
+
+  async function startImport(ctx) {
+    const st = stateFor(ctx.userId);
+    st.step = 'ts_await_import_number';
+    st.pendingPhone = null;
+    await sendMessage(
+      ctx.chatId,
+      [
+        'Impor Sesi Web Telkomsel (khusus owner)',
+        '',
+        '1. Login MyTelkomsel di browser HP sampai masuk dashboard.',
+        '2. Buat bookmark dengan alamat kode di pesan berikutnya, lalu buka bookmark itu saat masih di halaman MyTelkomsel.',
+        '3. Salin hasil yang muncul, tempel ke chat pribadi bot ini saja. Jangan kirim ke grup atau chat lain.',
+        '',
+        'Kirim dulu nomor Telkomsel yang login di web itu (contoh: 081234567890), atau ketik /batal.',
+      ].join('\n'),
+    );
+    await sendMessage(ctx.chatId, IMPORT_BOOKMARKLET);
+  }
+
+  async function handleImportNumber(ctx, text) {
+    const detected = detectOperator(text);
+    if (!detected || detected.operator !== 'telkomsel') {
+      await sendMessage(
+        ctx.chatId,
+        'Nomor itu tidak terdeteksi Telkomsel. Kirim nomor Telkomsel yang login di web, atau ketik /batal.',
+      );
+      return;
+    }
+    const st = stateFor(ctx.userId);
+    st.pendingPhone = detected.phone;
+    st.step = 'ts_await_import_paste';
+    await sendMessage(
+      ctx.chatId,
+      `Nomor: ${detected.phone}\nSekarang tempel hasil bookmarklet-nya ke sini. Sesi langsung divalidasi ke server Telkomsel dan disimpan terenkripsi; nilai token tidak ditampilkan. Ketik /batal untuk membatalkan.`,
+    );
+  }
+
+  async function handleImportPaste(ctx, text) {
+    const st = stateFor(ctx.userId);
+    let result;
+    try {
+      result = await provider.importWebSession(text, st.pendingPhone);
+    } catch (err) {
+      await sendMessage(
+        ctx.chatId,
+        `Impor sesi gagal: ${err.message}\nSesi tidak disimpan. Hapus pesan tempelan tadi dari chat ini, lalu coba lagi dari menu Impor Sesi Web.`,
+      );
+      reset(ctx.userId);
+      await showMenu(ctx);
+      return;
+    }
+    sessions.set(ctx.userId, result.session);
+    reset(ctx.userId);
+    const profile = result.profile || {};
+    const lines = [`Impor sesi web berhasil. Nomor terhubung: ${result.session.phone}`];
+    if (profile.name) lines.push(`Nama: ${profile.name}`);
+    if (profile.balance !== null && profile.balance !== undefined) {
+      lines.push(`Pulsa: ${formatRp(profile.balance)}`);
+    }
+    if (profile.expiry) lines.push(`Masa aktif: ${profile.expiry}`);
+    lines.push('', 'Hapus pesan tempelan sesi tadi dari chat ini sekarang.');
+    await showMenu(ctx, lines.join('\n'));
   }
 
   async function requireSession(ctx) {
@@ -1383,6 +1536,14 @@ function createTelkomselHandler(deps) {
       await handleOtpInput(ctx, text);
       return true;
     }
+    if (st.step === 'ts_await_import_number') {
+      await handleImportNumber(ctx, text);
+      return true;
+    }
+    if (st.step === 'ts_await_import_paste') {
+      await handleImportPaste(ctx, text);
+      return true;
+    }
     if (st.step === 'ts_confirm_operator') {
       await sendMessage(
         ctx.chatId,
@@ -1416,6 +1577,8 @@ function createTelkomselHandler(deps) {
       await showMenu(ctx);
     } else if (data === 'ts:login') {
       await startLogin(ctx);
+    } else if (data === 'ts:import') {
+      await startImport(ctx);
     } else if (data === 'ts:loginok') {
       await sendOtp(ctx);
     } else if (data === 'ts:cancel') {
