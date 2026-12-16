@@ -199,6 +199,10 @@ async function refreshSession(session) {
 }
 
 async function apiRequest(session, pathName, body = {}, sessions, userId) {
+  if (sessions && userId && session.updatedAt && Date.now() - Date.parse(session.updatedAt) > 300000) {
+    const refreshed = await refreshSession(session);
+    if (refreshed) { sessions.set(userId, refreshed); session = refreshed; }
+  }
   const xtimeMs = Date.now();
   const sigTimeSec = Math.floor(xtimeMs / 1000);
   const res = await fetch(`${BASE_URL}/${pathName}`, {
