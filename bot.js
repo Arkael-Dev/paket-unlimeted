@@ -11,10 +11,7 @@
  * mengirim screenshot bukti + kode order, owner menyetujui/menolak dari
  * bot ini, lalu pembeli yang disetujui bisa mengaktifkan paketnya
  * sendiri dari bot dengan potong pulsa (sekali pakai, lihat buyer.js).
- * Hanya tombol Setujui/Tolak biaya admin yang khusus OWNER_ID, plus
- * modul tes Telkomsel (telkomsel.js): nomor Telkomsel owner otomatis
- * masuk alur Telkomsel sesudah konfirmasi operator, nomor Smartfren
- * tetap alur lama, operator lain belum dibuka.
+ * Hanya tombol Setujui/Tolak biaya admin yang khusus OWNER_ID.
  * Node >= 18, tanpa dependensi. Long polling Telegram Bot API.
  */
 
@@ -36,11 +33,6 @@ const { createOrdersStore } = require('./orders');
 const { createAdminFeeHandler, INSTRUCTIONS: ADMIN_FEE_INSTRUCTIONS } = require('./adminfee');
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 const { detectOperator } = require('./operator');
-const {
-  createTelkomselProvider,
-  createTelkomselSessionsStore,
-  createTelkomselHandler,
-} = require('./telkomsel');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
@@ -290,28 +282,6 @@ const buyer = createBuyerHandler({
   formatRp: sf.formatRp,
 });
 
-/* Modul tes Telkomsel khusus owner (telkomsel.js). Sesi terenkripsi
- * terpisah per Telegram ID + operator; alur Smartfren tidak disentuh.
- * Pengguna biasa tidak bisa membuka modul ini. */
-async function downloadFileText(fileId) {
-  const info = await tg('getFile', { file_id: fileId });
-  const filePath = info && info.file_path;
-  if (!filePath) throw new Error('file tidak ditemukan');
-  const res = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`);
-  if (!res.ok) throw new Error(`download file gagal HTTP ${res.status}`);
-  return res.text();
-}
-
-const telkomsel = createTelkomselHandler({
-  ownerId: OWNER_ID,
-  sendMessage,
-  answerCallback,
-  downloadFileText,
-  provider: createTelkomselProvider(),
-  sessions: createTelkomselSessionsStore({ secret: SESSION_SECRET }),
-  formatRp: sf.formatRp,
-});
-
 /* ---------------- state & sesi ---------------- */
 
 const states = new Map();
@@ -462,11 +432,6 @@ async function showMenu(ctx, prefix, options = {}) {
       { text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' },
     ]);
   }
-  if (isOwnerCtx(ctx)) {
-    keyboard.inline_keyboard.push([
-      { text: 'Telkomsel (Tes)', callback_data: 'ts:menu' },
-    ]);
-  }
   const extra = { reply_markup: keyboard };
   if (options.welcome) {
     try {
@@ -548,9 +513,6 @@ async function handleBantuan(ctx) {
       '/logout - keluar login, hapus sesi nomor terhubung',
       '/batal - batalkan proses yang sedang jalan',
       '',
-      ...(isOwnerCtx(ctx)
-        ? ['/telkomsel - modul tes Telkomsel khusus owner (login OTP, profil, kuota, paket rekomendasi)', '']
-        : []),
       'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren-nya sendiri: login OTP dulu, sesi tiap pengguna terpisah. Paket khusus admin tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
     ].join('\n'),
     { reply_markup: backToMenuKeyboard() },
@@ -566,9 +528,7 @@ async function startLogin(ctx) {
   st.pkg = null;
   await sendMessage(
     chatId,
-    isOwnerCtx(ctx)
-      ? 'Kirim nomor kamu (contoh Smartfren: 088123456789, Telkomsel: 081234567890).\nOperator terdeteksi otomatis dari nomor; nomor Telkomsel masuk modul tes Telkomsel sesudah konfirmasi operator.\nKetik /batal untuk membatalkan.'
-      : 'Kirim nomor Smartfren kamu (contoh: 088123456789).\nKode OTP akan dikirim lewat SMS ke nomor itu.\nKetik /batal untuk membatalkan.',
+    'Kirim nomor Smartfren kamu (contoh: 088123456789).\nKode OTP akan dikirim lewat SMS ke nomor itu.\nKetik /batal untuk membatalkan.',
   );
 }
 
@@ -576,25 +536,12 @@ async function handleLoginInput(ctx, text) {
   const chatId = ctx.chatId;
   const st = stateFor(ctx.userId);
   if (st.step === 'await_mdn') {
-    // Login otomatis sesuai nomor: Telkomsel masuk modul tes owner
-    // sesudah konfirmasi operator (antisipasi porting), Smartfren
-    // tetap alur lama, operator lain belum dibuka.
     const detected = detectOperator(text);
-    if (detected && detected.operator === 'telkomsel') {
-      st.step = null;
-      if (isOwnerCtx(ctx)) {
-        await telkomsel.promptOperatorConfirm(ctx, detected.phone);
-      } else {
-        await telkomsel.denyNonOwner(ctx);
-        await showMenu(ctx);
-      }
-      return;
-    }
     if (detected && detected.operator && detected.operator !== 'smartfren') {
       st.step = null;
       await showMenu(
         ctx,
-        `Nomor itu terdeteksi ${detected.label}. Operator itu belum dibuka; bot ini baru melayani Smartfren${isOwnerCtx(ctx) ? ' dan tes Telkomsel khusus owner' : ''}.`,
+        `Nomor itu terdeteksi ${detected.label}. Operator itu belum dibuka; bot ini baru melayani Smartfren.`,
       );
       return;
     }
@@ -1687,20 +1634,16 @@ async function handleMessage(msg) {
   }
   const text = (msg.text || '').trim();
   const st = stateFor(ctx.userId);
-  if (isOwnerCtx(ctx) && (await telkomsel.handleMessage(msg))) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (cmd === '/start') {
       st.step = null;
-      telkomsel.reset(ctx.userId);
       await showMenu(ctx, null, { welcome: true });
     } else if (cmd === '/menu') {
       st.step = null;
-      telkomsel.reset(ctx.userId);
       await showMenu(ctx);
     } else if (cmd === '/batal') {
       st.step = null;
-      telkomsel.reset(ctx.userId);
       st.pkg = null;
       st.search = null;
       await showMenu(ctx, 'Dibatalkan.');
@@ -1715,10 +1658,6 @@ async function handleMessage(msg) {
       await handleRiwayat(ctx);
     } else if (cmd === '/tembak') {
       await handleTembak(ctx);
-    } else if (cmd === '/telkomsel') {
-      st.step = null;
-      if (isOwnerCtx(ctx)) await telkomsel.showMenu(ctx);
-      else await telkomsel.denyNonOwner(ctx);
     } else if (cmd === '/login') {
       await startLogin(ctx);
     } else if (cmd === '/logout' || cmd === '/keluar') {
@@ -1769,18 +1708,6 @@ async function handleCallback(cb) {
   if (data.startsWith('fee:')) {
     // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
     await adminFee.handleDecisionCallback(cb);
-    return;
-  }
-  if (data.startsWith('ts:')) {
-    // Modul tes Telkomsel; handler menolak non-owner dan chat grup.
-    try {
-      await telkomsel.handleCallback(cb);
-    } catch (err) {
-      const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
-      await sendMessage(chatId, `Gagal: ${err.message}`, {
-        reply_markup: backToMenuKeyboard(),
-      }).catch(() => {});
-    }
     return;
   }
   if (data.startsWith('buy1:')) {
