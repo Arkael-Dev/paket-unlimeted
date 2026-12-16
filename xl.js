@@ -657,8 +657,9 @@ function createXlHandler(deps) {
       if (!session) { await showMenu(ctx); return true; }
       try {
         const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: 'Unlimited', lang: 'en' }, sessions, ctx.userId);
-        const items = (res && res.data && (res.data.results_price_only || [])) || [];
-        console.error(`[xl] unlimited jumlah=${items.length}`);
+        const all = (res && res.data && (res.data.results_price_only || [])) || [];
+        const items = all.filter((i) => /unlimited/i.test(`${i.title} ${i.family_name}`) && !/call|nelpon|voice/i.test(i.title));
+        console.error(`[xl] unlimited jumlah=${items.length} dari=${all.length}`);
         st.catalog = items.map((i) => ({ id: String(i.action_param || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
         const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
         rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
