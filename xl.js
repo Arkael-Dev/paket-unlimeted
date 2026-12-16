@@ -444,6 +444,9 @@ function createXlHandler(deps) {
       rows.push([{ text: 'Profil & Pulsa', callback_data: 'xl:profile' }]);
       rows.push([{ text: 'Kuota Saya', callback_data: 'xl:quota' }]);
       rows.push([{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }]);
+      rows.push([{ text: 'Semua Paket XL', callback_data: 'xl:store' }]);
+      rows.push([{ text: 'Poin & Tier', callback_data: 'xl:tier' }]);
+      rows.push([{ text: 'Riwayat Transaksi', callback_data: 'xl:history' }]);
       rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
     }
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
@@ -607,6 +610,30 @@ function createXlHandler(deps) {
       } catch (err) {
         await sendMessage(ctx.chatId, `Gagal ambil kuota: ${err.message}`);
       }
+      await showMenu(ctx);
+    } else if (data === 'xl:store' || data === 'xl:tier' || data === 'xl:history') {
+      const session = sessions.get(ctx.userId);
+      if (!session) { await showMenu(ctx); return true; }
+      try {
+        if (data === 'xl:store') {
+          const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: '', lang: 'en' }, sessions, ctx.userId);
+          console.error(`[xl] store res=${JSON.stringify(res).slice(0, 500)}`);
+          const items = (res && res.data && (res.data.packages || res.data.package_options || res.data.options)) || [];
+          const lines = items.length ? items.slice(0, 20).map((i, n) => `${n + 1}. ${i.name || i.title || 'Paket'}${i.price ? ` - ${fmtRp(i.price)}` : ''}`) : ['Semua Paket kosong dari server, log dicatat.'];
+          await sendMessage(ctx.chatId, lines.join('\n'));
+        } else if (data === 'xl:tier') {
+          const res = await apiRequest(session, 'gamification/api/v8/loyalties/tiering/info', { is_enterprise: false, lang: 'en' }, sessions, ctx.userId);
+          console.error(`[xl] tier res=${JSON.stringify(res).slice(0, 500)}`);
+          const d = (res && res.data) || {};
+          await sendMessage(ctx.chatId, `Poin: ${d.point ?? d.points ?? d.total_point ?? '-'}\nTier: ${d.tier ?? d.tier_name ?? '-'}`);
+        } else {
+          const res = await apiRequest(session, 'payments/api/v8/transaction-history', { is_enterprise: false, lang: 'en' }, sessions, ctx.userId);
+          console.error(`[xl] history res=${JSON.stringify(res).slice(0, 500)}`);
+          const items = (res && res.data && (res.data.transactions || res.data.history)) || [];
+          const lines = items.length ? items.slice(0, 10).map((i) => `${i.date || i.created_at || ''} ${i.name || i.title || ''} ${i.amount ? fmtRp(i.amount) : ''}`) : ['Belum ada riwayat transaksi terbaca.'];
+          await sendMessage(ctx.chatId, lines.join('\n'));
+        }
+      } catch (err) { await sendMessage(ctx.chatId, `Gagal: ${err.message}`); }
       await showMenu(ctx);
     } else if (data === 'xl:catalog') {
       await showCatalog(ctx);
