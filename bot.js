@@ -42,6 +42,7 @@ const { merchantsFromEnv, dynamicPayload } = require('./qrisdyn');
 const { readProof } = require('./proofvision');
 const { aiConfig, askAi, pendingDigitalOrders, pendingSummaryText } = require('./arkaelai');
 const { createComplaintHandler } = require('./complaint');
+const { createIndosatHandler } = require('./indosat');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
@@ -423,6 +424,19 @@ const axis = createXlHandler({
   onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'axis', ...info }),
 });
 
+/* Indosat/IM3 (percobaan): jalur myIM3 dari referensi EnQuota,
+ * sesi terenkripsi terpisah. Smartfren/XL/Axis tidak disentuh. */
+const indosatSessions = createXlSessionsStore({
+  secret: SESSION_SECRET,
+  file: require('node:path').join(__dirname, 'data', 'indosat-sessions.enc'),
+});
+const indosat = createIndosatHandler({
+  sendMessage,
+  answerCallback,
+  sessions: indosatSessions,
+  formatRp: sf.formatRp,
+});
+
 /* Komplain semua pengguna chat pribadi -> owner, owner membalas lewat
  * bot (complaint.js). Memulai komplain/balasan mengakhiri alur lain
  * pengguna itu supaya teks berikutnya tidak nyasar ke alur yang salah
@@ -436,6 +450,7 @@ const complaint = createComplaintHandler({
     stateFor(userId).step = null;
     xl.reset(userId);
     axis.reset(userId);
+    indosat.reset(userId);
     buyer.reset(userId);
   },
 });
@@ -911,6 +926,7 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
     [{ text: 'Login Smartfren', callback_data: 'login' }],
     [{ text: 'Menu XL', callback_data: 'xl:menu' }],
     [{ text: 'Menu Axis (Percobaan)', callback_data: 'axis:menu' }],
+    [{ text: 'Menu Indosat (Percobaan)', callback_data: 'im3:menu' }],
   ];
   if (loggedIn) {
     rows.push(
@@ -949,7 +965,7 @@ async function showMenu(ctx, prefix, options = {}) {
   lines.push(
     saved && saved.mdn
       ? `Nomor terhubung: ${saved.mdn}`
-      : 'Pilih operator: Smartfren, XL, atau Axis (percobaan).',
+      : 'Pilih operator: Smartfren, XL, Axis (percobaan), atau Indosat (percobaan).',
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
@@ -2281,16 +2297,19 @@ async function handleMessage(msg) {
       st.step = null;
       xl.reset(ctx.userId);
       axis.reset(ctx.userId);
+      indosat.reset(ctx.userId);
       await showMenu(ctx, null, { welcome: true });
     } else if (cmd === '/menu') {
       st.step = null;
       xl.reset(ctx.userId);
       axis.reset(ctx.userId);
+      indosat.reset(ctx.userId);
       await showMenu(ctx);
     } else if (cmd === '/batal') {
       st.step = null;
       xl.reset(ctx.userId);
       axis.reset(ctx.userId);
+      indosat.reset(ctx.userId);
       st.pkg = null;
       st.search = null;
       await showMenu(ctx, 'Dibatalkan.');
@@ -2347,6 +2366,7 @@ async function handleMessage(msg) {
   /* Input alur XL (nomor, OTP, nomor wallet), chat pribadi saja. */
   if (await xl.handleMessage(msg)) return;
   if (await axis.handleMessage(msg)) return;
+  if (await indosat.handleMessage(msg)) return;
   if (!isOwnerCtx(ctx) && !st.step && /\bAP-[A-Z0-9]{6}\b/i.test(text)) {
     // Kode order dikirim sebagai teks: arahkan ke kirim foto bukti.
     await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
@@ -2389,6 +2409,17 @@ async function handleCallback(cb) {
   if (data.startsWith('fee:')) {
     // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
     await adminFee.handleDecisionCallback(cb);
+    return;
+  }
+  if (data.startsWith('im3:')) {
+    try {
+      await indosat.handleCallback(cb);
+    } catch (err) {
+      const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
+      await sendMessage(chatId, `Gagal: ${friendlyErrorMessage(err)}`, {
+        reply_markup: backToMenuKeyboard(),
+      }).catch(() => {});
+    }
     return;
   }
   if (data.startsWith('xl:') || data.startsWith('axis:')) {
