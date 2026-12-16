@@ -267,9 +267,9 @@ async function searchPackages(session, keyword, sessions, userId) {
     substype: 'PREPAID',
     text_search: keyword && keyword.trim() ? keyword.trim() : 'Internet',
     lang: 'en',
+    access_token: session.accessToken,
   }, sessions, userId);
   const data = (res && res.data) || {};
-  console.error(`[xl] katalog keyword=${keyword} res=${JSON.stringify(res).slice(0, 500)}`);
   const list = [...(data.results || []), ...(data.results_price_only || [])];
   const packages = [];
   const seen = new Set();
@@ -302,6 +302,7 @@ async function packageDetail(session, packageId, sessions, userId) {
     is_upsell_pdp: false,
     package_family_code: '',
     package_variant_code: '',
+    access_token: session.accessToken,
   }, sessions, userId);
   const data = (res && res.data) || {};
   const opt = data.package_option || {};
