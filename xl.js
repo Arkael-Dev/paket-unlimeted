@@ -430,16 +430,16 @@ function encryptedField() {
   return ct.toString('base64').replace(/\+/g, '-').replace(/\//g, '_') + ivHex;
 }
 
-async function settleBalance(session, detail, sessions, userId) {
+async function settleBalance(session, detail, sessions, userId, method = 'BALANCE') {
   const pm = await apiRequest(session, 'payments/api/v8/payment-methods-option', { payment_type: 'PURCHASE', is_enterprise: false, payment_target: detail.id, lang: 'en', is_referral: false, token_confirmation: detail.tokenConfirmation }, sessions, userId);
   if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
   const tokenPayment = pm.data.token_payment;
   const ts = Number(pm.data.timestamp);
   const items = [{ item_code: detail.id, product_type: '', item_price: detail.price, item_name: detail.name, tax: 0, token_confirmation: detail.tokenConfirmation }];
-  const payload = { total_discount: 0, is_enterprise: false, payment_token: '', token_payment: tokenPayment, activated_autobuy_code: '', cc_payment_type: '', is_myxl_wallet: false, pin: '', ewallet_promo_id: '', members: [], total_fee: 0, fingerprint: '', autobuy_threshold_setting: { label: '', type: '', value: 0 }, is_use_point: false, lang: 'en', payment_method: 'BALANCE', timestamp: ts, points_gained: 0, can_trigger_rating: false, akrab_members: [], akrab_parent_alias: '', referral_unique_code: '', coupon: '', payment_for: 'BUY_PACKAGE', with_upsell: false, topup_number: '', stage_token: '', authentication_id: '', encrypted_payment_token: encryptedField(), token: '', token_confirmation: '', access_token: session.accessToken, wallet_number: '', encrypted_authentication_id: encryptedField(), additional_data: { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', akrab_m2m_group_id: 'false', spend_limit_amount: 0, is_spend_limit: false, mission_id: '', tax: 0, quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, is_akrab_m2m: false, balance_type: 'PREPAID_BALANCE', has_bonus: false, discount_promo: 0 }, total_amount: detail.price, is_using_autobuy: false, items };
-  const pathName = 'payments/api/v8/settlement-multipayment';
+  const payload = { total_discount: 0, is_enterprise: false, payment_token: '', token_payment: tokenPayment, activated_autobuy_code: '', cc_payment_type: '', is_myxl_wallet: false, pin: '', ewallet_promo_id: '', members: [], total_fee: 0, fingerprint: '', autobuy_threshold_setting: { label: '', type: '', value: 0 }, is_use_point: false, lang: 'en', payment_method: method, timestamp: ts, points_gained: 0, can_trigger_rating: false, akrab_members: [], akrab_parent_alias: '', referral_unique_code: '', coupon: '', payment_for: 'BUY_PACKAGE', with_upsell: false, topup_number: '', stage_token: '', authentication_id: '', encrypted_payment_token: encryptedField(), token: '', token_confirmation: '', access_token: session.accessToken, wallet_number: '', encrypted_authentication_id: encryptedField(), additional_data: { original_price: detail.price, is_spend_limit_temporary: false, migration_type: '', akrab_m2m_group_id: 'false', spend_limit_amount: 0, is_spend_limit: false, mission_id: '', tax: 0, quota_bonus: 0, cashtag: '', is_family_plan: false, combo_details: [], is_switch_plan: false, discount_recurring: 0, is_akrab_m2m: false, balance_type: 'PREPAID_BALANCE', has_bonus: false, discount_promo: 0 }, total_amount: detail.price, is_using_autobuy: false, items };
+  const pathName = method === 'QRIS' ? 'payments/api/v8/settlement-multipayment/qris' : method === 'BALANCE' ? 'payments/api/v8/settlement-multipayment' : 'payments/api/v8/settlement-multipayment/ewallet';
   const key = `${X_API_BASE_SECRET};${ts}#ae-hei_9Tee6he+Ik3Gais5=;POST;${pathName};${ts}`;
-  const msg = `${session.accessToken};${tokenPayment};${ts};BUY_PACKAGE;BALANCE;${detail.id};`;
+  const msg = `${session.accessToken};${tokenPayment};${ts};BUY_PACKAGE;${method};${detail.id};`;
   const sig = crypto.createHmac('sha512', Buffer.from(key, 'utf8')).update(Buffer.from(msg, 'utf8')).digest('hex');
   const xtimeMs = Date.now();
   const res = await fetch(`${BASE_URL}/${pathName}`, { method: 'POST', headers: { host: 'api.myxl.xlaxiata.co.id', 'Content-Type': 'application/json; charset=utf-8', 'x-api-key': API_KEY, authorization: `Bearer ${session.idToken}`, 'x-hv': 'v3', 'x-signature': sig, 'x-signature-time': String(Math.floor(xtimeMs / 1000)), 'x-request-id': crypto.randomUUID(), 'x-request-at': formatGmt7(new Date(), false, 2), 'x-version-app': APP_VERSION, 'User-Agent': API_UA }, body: JSON.stringify({ xdata: encryptXdata(JSON.stringify(payload), xtimeMs), xtime: xtimeMs }), signal: AbortSignal.timeout(30000) });
@@ -782,7 +782,24 @@ function createXlHandler(deps) {
       } catch (err) { await sendMessage(ctx.chatId, `Gagal beli: ${err.message}`); }
       await showMenu(ctx);
     } else if (data.startsWith('xl:buyqris:') || data.startsWith('xl:buyewallet:') || data.startsWith('xl:buyredeem:')) {
-      await sendMessage(ctx.chatId, 'Jalur ini dibuka dari detail paket. Settlement QRIS/e-wallet/tukar poin mengikuti fork, potong pulsa dulu.');
+      const kind = data.startsWith('xl:buyqris:') ? 'QRIS' : data.startsWith('xl:buyewallet:') ? 'DANA' : 'BALANCE';
+      const idx = Number(data.split(':')[2]);
+      const pkg = st.catalog && st.catalog[idx];
+      if (!pkg) { await sendMessage(ctx.chatId, 'Paket tidak ditemukan, buka katalog lagi.'); await showMenu(ctx); return true; }
+      await sendMessage(ctx.chatId, `Beli ${pkg.name} seharga ${fmtRp(pkg.price)} pakai ${kind}?`, { reply_markup: { inline_keyboard: [[{ text: 'Ya, Beli', callback_data: `xl:buyokm:${kind}:${idx}` }], [{ text: 'Batal', callback_data: 'xl:menu' }]] } });
+    } else if (data.startsWith('xl:buyokm:')) {
+      const parts = data.split(':'); const method = parts[2]; const pkg = st.catalog && st.catalog[Number(parts[3])];
+      const session = sessions.get(ctx.userId);
+      if (!session || !pkg) { await sendMessage(ctx.chatId, 'Sesi/paket tidak ditemukan.'); await showMenu(ctx); return true; }
+      try {
+        const detail = await getPackageDetail(session, pkg.id, sessions, ctx.userId);
+        if (!detail.tokenConfirmation) throw new Error('Detail paket belum memberi token konfirmasi.');
+        const res = await settleBalance(session, detail, sessions, ctx.userId, method);
+        console.error(`[xl] settle ${method} res=${JSON.stringify(res).slice(0, 600)}`);
+        const qr = res && res.data && (res.data.qr_code || res.data.qr_string || res.data.qris_url || res.data.deeplink_url || res.data.payment_url);
+        await sendMessage(ctx.chatId, res && res.status === 'SUCCESS' ? `Pembelian ${method} dibuat.${qr ? ` Bayar di: ${qr}` : ''}` : `Pembelian gagal: ${(res && res.message) || 'tidak diketahui'}`);
+      } catch (err) { await sendMessage(ctx.chatId, `Pembelian gagal: ${err.message}`); }
+      await showMenu(ctx);
       await showMenu(ctx);
     } else if (data.startsWith('xl:hotpkg:')) {
       const session = sessions.get(ctx.userId);
