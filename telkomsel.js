@@ -463,26 +463,24 @@ function createTelkomselProvider(options = {}) {
       `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    // Jalur non-PKCE web: parameter access_token di query string,
-    // body kosong, client lama + secret. Detail error server
-    // ditampilkan supaya penolakan token berikutnya terbaca.
+    // Token exchange: parameter di body form urlencoded, bukan
+    // query string. response_type hanya untuk authorize, bukan
+    // untuk request token. Content-Length dihitung http client.
     const tokenParams = encodeOAuthParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
-      code,
-      grant_type: 'authorization_code',
-      redirect_uri: REDIRECT_URI,
-      response_type: 'code',
     });
     const token = await rawRequest(
-      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token?${tokenParams}`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
         headers: browserHeaders({
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': '0',
         }),
-        body: '',
+        body: tokenParams,
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {

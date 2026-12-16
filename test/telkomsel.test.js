@@ -270,28 +270,29 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(authorizeReq.init.headers.Origin, undefined);
   assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
 
-  // Token non-PKCE: parameter di query string, body kosong,
-  // client lama + secret, tanpa code_verifier.
+  // Token exchange: parameter di body form urlencoded, URL tanpa
+  // query, tanpa response_type, tanpa Content-Length manual.
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
+  assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.equal(tokenReq.init.body, '');
   assert.equal(tokenReq.init.headers.Authorization, undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal(tokenReq.init.headers['Content-Length'], '0');
+  assert.equal(tokenReq.init.headers['Content-Length'], undefined);
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
-  assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
-  assert.equal(tokenUrl.searchParams.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
-  assert.equal(tokenUrl.searchParams.get('client_id'), otpClientId);
-  assert.equal(tokenUrl.searchParams.has('code_verifier'), false);
-  assert.equal(tokenUrl.searchParams.has('code_challenge'), false);
-  assert.equal(tokenUrl.searchParams.get('code'), 'code-9');
-  assert.equal(tokenUrl.searchParams.get('response_type'), 'code');
-  assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
+  const tokenBody = new URLSearchParams(tokenReq.init.body);
+  assert.equal(tokenBody.get('grant_type'), 'authorization_code');
+  assert.equal(tokenBody.get('redirect_uri'), 'https://my.telkomsel.com/web/callback');
+  assert.equal(tokenBody.get('client_id'), otpClientId);
+  assert.equal(tokenBody.has('code_verifier'), false);
+  assert.equal(tokenBody.has('code_challenge'), false);
+  assert.equal(tokenBody.get('code'), 'code-9');
+  assert.equal(tokenBody.has('response_type'), false);
+  assert.ok(tokenBody.get('client_secret').length > 0);
   assert.deepEqual(
-    [...tokenUrl.searchParams.keys()],
-    ['client_id', 'client_secret', 'code', 'grant_type', 'redirect_uri', 'response_type'],
+    [...tokenBody.keys()].sort(),
+    ['client_id', 'client_secret', 'code', 'grant_type', 'redirect_uri'],
   );
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
