@@ -1671,7 +1671,7 @@ async function handleMessage(msg) {
   }
   const text = (msg.text || '').trim();
   const st = stateFor(ctx.userId);
-  if (isOwnerCtx(ctx) && (await xl.handleMessage(msg))) return;
+  if (await xl.handleMessage(msg)) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (cmd === '/start') {
