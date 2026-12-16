@@ -391,22 +391,27 @@ async function ensureSession(ctx) {
 
 /* ---------------- menu ---------------- */
 
-function mainMenuKeyboard(loggedIn = false) {
+function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
-    [{ text: 'Tembak Paket', callback_data: 'tembak' }],
-    [{ text: 'Paket Aktif Saya', callback_data: 'paket_aktif' }],
-    [
-      { text: 'Poin', callback_data: 'poin' },
-      { text: 'Klaim Poin Harian', callback_data: 'klaim' },
-    ],
-    [{ text: 'Riwayat Transaksi', callback_data: 'riwayat' }],
     [
       { text: 'Login Smartfren', callback_data: 'login' },
-      { text: 'Bantuan', callback_data: 'bantuan' },
+      { text: 'Login XL', callback_data: 'xl:menu' },
     ],
+    [{ text: 'Bantuan', callback_data: 'bantuan' }],
   ];
-  // Keluar Login hanya masuk akal bila ada nomor yang terhubung.
-  if (loggedIn) rows.push([{ text: 'Keluar Login', callback_data: 'logout' }]);
+  if (loggedIn) {
+    rows.push(
+      [{ text: 'Tembak Paket Smartfren', callback_data: 'tembak' }],
+      [{ text: 'Paket Aktif Smartfren', callback_data: 'paket_aktif' }],
+      [
+        { text: 'Poin Smartfren', callback_data: 'poin' },
+        { text: 'Klaim Poin Harian', callback_data: 'klaim' },
+      ],
+      [{ text: 'Riwayat Smartfren', callback_data: 'riwayat' }],
+      [{ text: 'Keluar Login Smartfren', callback_data: 'logout' }],
+    );
+  }
+  if (isOwner) rows.push([{ text: 'Pengguna Bot', callback_data: 'dev:users' }]);
   return { inline_keyboard: rows };
 }
 
@@ -427,7 +432,7 @@ async function showMenu(ctx, prefix, options = {}) {
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
-  const keyboard = mainMenuKeyboard(Boolean(saved && saved.mdn));
+  const keyboard = mainMenuKeyboard(Boolean(saved && saved.mdn), isOwnerCtx(ctx));
   if (!isOwnerCtx(ctx)) {
     // Alur bukti biaya admin tetap tersedia dari menu pengguna biasa,
     // dan order yang sudah disetujui langsung dapat tombol aktivasi.
@@ -443,9 +448,6 @@ async function showMenu(ctx, prefix, options = {}) {
       { text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' },
     ]);
   }
-  keyboard.inline_keyboard.push([
-    { text: 'Login XL', callback_data: 'xl:menu' },
-  ]);
   const extra = { reply_markup: keyboard };
   if (options.welcome) {
     try {
@@ -515,8 +517,18 @@ async function handleBantuan(ctx) {
   await sendMessage(
     chatId,
     [
-      'Bantuan Bot Tembak Paket All Operator',
+      'Bot Tembak Paket All Operator by Arkael',
       '',
+      'Bot dan web Arkael Paket dibuat untuk membeli paket data operator dengan nomor sendiri: login OTP, lihat katalog dan harga asli dari operator, lalu bayar potong pulsa, QRIS, atau e-wallet sesuai operator. Bukan asal tembak: setiap pembelian minta konfirmasi dulu, harga dan masa aktif tampil sebelum bayar, dan paket aktif ke nomor yang login.',
+      '',
+      'Syarat dan ketentuan:',
+      '1. Gunakan nomor milik sendiri. OTP hanya untuk kamu, jangan berikan ke siapa pun termasuk admin.',
+      '2. Pulsa/saldo yang sudah terpotong mengikuti ketentuan operator, tidak bisa dibatalkan dari bot.',
+      '3. Paket khusus admin mengikuti alur bukti biaya admin dan persetujuan admin.',
+      '4. Harga, kuota, dan masa aktif mengikuti data operator saat pembelian.',
+      '5. Penyalahgunaan bot dapat membuat akses dibatasi.',
+      '',
+      'Perintah:',
       '/menu - menu utama',
       '/cek - cek pulsa, masa aktif, dan paket aktif',
       '/poin - saldo SmartPoin dan katalog hadiah',
@@ -1621,7 +1633,18 @@ async function handleRiwayat(ctx, filter = 'semua', page = 0) {
 
 /* ---------------- routing update ---------------- */
 
+function recordUser(from) {
+  try {
+    const file = path.join(__dirname, 'data', 'bot-users.json');
+    const users = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    users[String(from.id)] = { id: from.id, username: from.username || '', name: [from.first_name, from.last_name].filter(Boolean).join(' ') };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(users, null, 2));
+  } catch {}
+}
+
 async function handleMessage(msg) {
+  if (msg.from) recordUser(msg.from);
   if (!msg || !msg.from || !msg.chat) return;
   const ctx = { chatId: msg.chat.id, userId: msg.from.id };
   const chatId = ctx.chatId;
@@ -1814,6 +1837,12 @@ async function handleCallback(cb) {
       await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
         reply_markup: backToMenuKeyboard(),
       });
+    } else if (data === 'dev:users') {
+      if (!isOwnerCtx(ctx)) { await showMenu(ctx); return; }
+      const file = path.join(__dirname, 'data', 'bot-users.json');
+      const users = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+      const list = Object.values(users);
+      await sendMessage(chatId, list.length ? list.map((u, i) => `${i + 1}. ${u.id} @${u.username || '-'} ${u.name || ''}`).join('\n') : 'Belum ada pengguna tercatat.', { reply_markup: backToMenuKeyboard() });
     } else if (data === 'bantuan') {
       await handleBantuan(ctx);
     } else if (data === 't:noop') {
