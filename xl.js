@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Modul tes XL/Axis khusus owner. Alur login OTP SMS myXL ditulis ulang
+ * Modul tes XL khusus owner. Alur login OTP SMS myXL ditulis ulang
  * dari referensi EnQuota (src/providers/xl.ts). Belum terbukti live;
  * menu ini untuk tes manual owner: login, profil/saldo, kuota.
  * Sesi terenkripsi per Telegram ID di data/xl-sessions.enc.
@@ -553,7 +553,7 @@ function createXlHandler(deps) {
     if (st.step === 'xl_await_number') {
       const norm = normalizePhone(text);
       if (!norm.valid) {
-        await sendMessage(ctx.chatId, 'Nomor tidak valid. Kirim nomor XL/Axis yang benar, atau ketik /batal.');
+        await sendMessage(ctx.chatId, 'Nomor tidak valid. Kirim nomor XL yang benar, atau ketik /batal.');
         return true;
       }
       st.pendingPhone = norm.national;
@@ -614,7 +614,7 @@ function createXlHandler(deps) {
       await showMenu(ctx);
     } else if (data === 'xl:login') {
       st.step = 'xl_await_number';
-      await sendMessage(ctx.chatId, 'Kirim nomor XL/Axis kamu (contoh: 087731992088). Ketik /batal untuk membatalkan.');
+      await sendMessage(ctx.chatId, 'Kirim nomor XL kamu (contoh: 087731992088). Ketik /batal untuk membatalkan.');
     } else if (data === 'xl:profile') {
       const session = sessions.get(ctx.userId);
       if (!session) {

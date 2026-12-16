@@ -283,7 +283,7 @@ const buyer = createBuyerHandler({
   formatRp: sf.formatRp,
 });
 
-/* Modul tes XL/Axis khusus owner (xl.js): login OTP, profil, kuota.
+/* Modul tes XL khusus owner (xl.js): login OTP, profil, kuota.
  * Smartfren tidak disentuh. */
 const xl = createXlHandler({
   ownerId: OWNER_ID,
@@ -445,7 +445,7 @@ async function showMenu(ctx, prefix, options = {}) {
   }
   if (isOwnerCtx(ctx)) {
     keyboard.inline_keyboard.push([
-      { text: 'XL/Axis (Tes)', callback_data: 'xl:menu' },
+      { text: 'XL', callback_data: 'xl:menu' },
     ]);
   }
   const extra = { reply_markup: keyboard };
