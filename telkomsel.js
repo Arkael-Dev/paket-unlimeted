@@ -1187,8 +1187,9 @@ function createTelkomselHandler(deps) {
     "s.onload=()=>{const k=CryptoJS.enc.Utf8.parse('test');" +
     "const e=n=>CryptoJS.AES.encrypt(JSON.stringify(n),k,{mode:CryptoJS.mode.ECB,iv:k}).toString();" +
     "const d=v=>{try{return JSON.parse(CryptoJS.AES.decrypt(v,k,{mode:CryptoJS.mode.ECB,iv:k}).toString(CryptoJS.enc.Utf8))}catch(x){return ''}};" +
-    "prompt('Salin lalu tempel ke bot:',JSON.stringify({accessToken:d(localStorage.getItem(e('accessToken')))," +
-    "idToken:d(localStorage.getItem(e('tokenId'))),refreshToken:d(localStorage.getItem(e('refreshToken')))}))};" +
+    "const t=JSON.stringify({accessToken:d(localStorage.getItem(e('accessToken')))," +
+    "idToken:d(localStorage.getItem(e(e('tokenId')))),refreshToken:d(localStorage.getItem(e('refreshToken')))});" +
+    "navigator.clipboard.writeText(t).then(()=>alert('Sesi tersalin. Tempel ke bot Paket.')).catch(()=>prompt('Salin lalu tempel ke bot:',t))};" +
     "document.head.appendChild(s)})()";
 
   async function startImport(ctx) {
