@@ -447,6 +447,9 @@ function createXlHandler(deps) {
       rows.push([{ text: 'Semua Paket XL', callback_data: 'xl:store' }]);
       rows.push([{ text: 'Poin & Tier', callback_data: 'xl:tier' }]);
       rows.push([{ text: 'Riwayat Transaksi', callback_data: 'xl:history' }]);
+      rows.push([{ text: 'Family List', callback_data: 'xl:family' }]);
+      rows.push([{ text: 'Paket HOT', callback_data: 'xl:hot' }]);
+      rows.push([{ text: 'Bookmark Saya', callback_data: 'xl:bookmark' }]);
       rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
     }
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
@@ -618,8 +621,8 @@ function createXlHandler(deps) {
         if (data === 'xl:store') {
           const res = await apiRequest(session, 'api/v9/xl-stores/options/search', { is_enterprise: false, filters: [{ unit: 'THOUSAND', id: 'FIL_SEL_P', type: 'PRICE', items: [] }, { unit: 'GB', id: 'FIL_SEL_MQ', type: 'DATA_TYPE', items: [] }, { unit: 'PACKAGE_NAME', id: 'FIL_PKG_N', type: 'PACKAGE_NAME', items: [{ id: '', label: '' }] }, { unit: 'DAY', id: 'FIL_SEL_V', type: 'VALIDITY', items: [] }], substype: 'PREPAID', text_search: '', lang: 'en' }, sessions, ctx.userId);
           console.error(`[xl] store res=${JSON.stringify(res).slice(0, 500)}`);
-          const items = (res && res.data && (res.data.packages || res.data.package_options || res.data.options)) || [];
-          const lines = items.length ? items.slice(0, 20).map((i, n) => `${n + 1}. ${i.name || i.title || 'Paket'}${i.price ? ` - ${fmtRp(i.price)}` : ''}`) : ['Semua Paket kosong dari server, log dicatat.'];
+          const items = (res && res.data && (res.data.results_price_only || res.data.results || [])) || [];
+          const lines = items.length ? items.slice(0, 20).map((i, n) => `${n + 1}. ${i.title || i.name || 'Paket'}${(i.discounted_price || i.price) ? ` - ${fmtRp(i.discounted_price || i.price)}` : ''}`) : ['Semua Paket kosong dari server, log dicatat.'];
           await sendMessage(ctx.chatId, lines.join('\n'));
         } else if (data === 'xl:tier') {
           const res = await apiRequest(session, 'gamification/api/v8/loyalties/tiering/info', { is_enterprise: false, lang: 'en' }, sessions, ctx.userId);
@@ -632,6 +635,26 @@ function createXlHandler(deps) {
           const items = (res && res.data && (res.data.transactions || res.data.history)) || [];
           const lines = items.length ? items.slice(0, 10).map((i) => `${i.date || i.created_at || ''} ${i.name || i.title || ''} ${i.amount ? fmtRp(i.amount) : ''}`) : ['Belum ada riwayat transaksi terbaca.'];
           await sendMessage(ctx.chatId, lines.join('\n'));
+        }
+      } catch (err) { await sendMessage(ctx.chatId, `Gagal: ${err.message}`); }
+      await showMenu(ctx);
+    } else if (data === 'xl:family' || data === 'xl:hot' || data === 'xl:bookmark') {
+      const session = sessions.get(ctx.userId);
+      if (!session) { await showMenu(ctx); return true; }
+      try {
+        if (data === 'xl:family') {
+          const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list', { is_enterprise: false, subs_type: 'PREPAID', lang: 'en' }, sessions, ctx.userId);
+          const fams = (res && res.data && res.data.results) || [];
+          console.error(`[xl] family jumlah=${fams.length}`);
+          await sendMessage(ctx.chatId, fams.length ? fams.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.name || f.id}`).join('\n') : 'Family List kosong dari server.');
+        } else if (data === 'xl:hot') {
+          const hot = JSON.parse(fs.readFileSync(path.join(__dirname, 'xl-hot.json'), 'utf8'));
+          const items = [...(hot.hot || []), ...(hot.bundles || [])];
+          await sendMessage(ctx.chatId, items.length ? items.map((h, i) => `${i + 1}. ${h.family_name || h.name || 'HOT'} - ${h.option_name || h.detail || ''}`).join('\n') : 'Paket HOT kosong.');
+        } else {
+          const file = path.join(__dirname, 'data', `xl-bookmark-${ctx.userId}.json`);
+          const items = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+          await sendMessage(ctx.chatId, items.length ? items.map((b, i) => `${i + 1}. ${b.name}`).join('\n') : 'Bookmark kosong. Buka katalog, tekan paket, simpan dari detail.');
         }
       } catch (err) { await sendMessage(ctx.chatId, `Gagal: ${err.message}`); }
       await showMenu(ctx);
