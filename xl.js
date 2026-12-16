@@ -22,6 +22,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const qrcode = require('./qrcode');
 
 const BASE_URL = 'https://api.myxl.xlaxiata.co.id';
 const CIAM_BASE = 'https://gede.ciam.xlaxiata.co.id';
@@ -370,7 +371,7 @@ function serverMessage(res, fallback) {
 
 async function getSegments(session, sessions, userId, isEnterprise = false) {
   const res = await apiRequest(session, 'api/v8/configs/store/segments',
-    { is_enterprise: isEnterprise, lang: 'en' }, sessions, userId);
+    { is_enterprise: isEnterprise, lang: 'id' }, sessions, userId);
   const data = successData(res);
   if (!data) throw new Error(serverMessage(res, 'Gagal mengambil segments.'));
   return Array.isArray(data.store_segments) ? data.store_segments : [];
@@ -378,7 +379,7 @@ async function getSegments(session, sessions, userId, isEnterprise = false) {
 
 async function getFamilyList(session, sessions, userId, subsType = 'PREPAID', isEnterprise = false) {
   const res = await apiRequest(session, 'api/v8/xl-stores/options/search/family-list',
-    { is_enterprise: isEnterprise, subs_type: subsType, lang: 'en' }, sessions, userId);
+    { is_enterprise: isEnterprise, subs_type: subsType, lang: 'id' }, sessions, userId);
   const data = successData(res);
   if (!data) throw new Error(serverMessage(res, 'Gagal mengambil family list.'));
   return Array.isArray(data.results) ? data.results : [];
@@ -395,7 +396,7 @@ async function getStorePackages(session, sessions, userId, subsType = 'PREPAID',
     ],
     substype: subsType,
     text_search: '',
-    lang: 'en',
+    lang: 'id',
   }, sessions, userId);
   const data = successData(res);
   if (!data) throw new Error(serverMessage(res, 'Gagal mengambil paket toko.'));
@@ -404,7 +405,7 @@ async function getStorePackages(session, sessions, userId, subsType = 'PREPAID',
 
 async function getRedeemables(session, sessions, userId, isEnterprise = false) {
   const res = await apiRequest(session, 'api/v8/personalization/redeemables',
-    { is_enterprise: isEnterprise, lang: 'en' }, sessions, userId);
+    { is_enterprise: isEnterprise, lang: 'id' }, sessions, userId);
   const data = successData(res);
   if (!data) throw new Error(serverMessage(res, 'Gagal mengambil redeemables.'));
   return Array.isArray(data.categories) ? data.categories : [];
@@ -428,7 +429,7 @@ async function getFamily(session, sessions, userId, familyCode, isEnterprise = n
         is_pdlp: true,
         referral_code: '',
         is_migration: false,
-        lang: 'en',
+        lang: 'id',
       }, sessions, userId);
       const data = successData(res);
       const familyName = data && data.package_family && data.package_family.name;
@@ -449,7 +450,7 @@ async function getPackage(session, sessions, userId, optionCode, familyCode = ''
     is_enterprise: false,
     is_shareable: false,
     is_migration: false,
-    lang: 'en',
+    lang: 'id',
     package_option_code: optionCode,
     is_upsell_pdp: false,
     package_variant_code: variantCode,
@@ -462,7 +463,7 @@ async function getPackage(session, sessions, userId, optionCode, familyCode = ''
 
 async function getAddons(session, sessions, userId, optionCode) {
   const res = await apiRequest(session, 'api/v8/xl-stores/options/addons-pinky-box',
-    { is_enterprise: false, lang: 'en', package_option_code: optionCode }, sessions, userId);
+    { is_enterprise: false, lang: 'id', package_option_code: optionCode }, sessions, userId);
   return (res && res.data) || {};
 }
 
@@ -495,7 +496,7 @@ async function unsubscribe(session, sessions, userId, quota) {
     product_domain: quota.product_domain || '',
     is_enterprise: false,
     unsubscribe_reason_code: '',
-    lang: 'en',
+    lang: 'id',
     family_member_id: '',
   }, sessions, userId);
   return Boolean(res && res.code === '000');
@@ -508,7 +509,7 @@ async function getProfile(session, sessions, userId) {
     access_token: session.accessToken,
     app_version: APP_VERSION,
     is_enterprise: false,
-    lang: 'en',
+    lang: 'id',
   }, sessions, userId);
   const data = (res && res.data) || {};
   return data.profile || {};
@@ -516,20 +517,20 @@ async function getProfile(session, sessions, userId) {
 
 async function getBalance(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/packages/balance-and-credit',
-    { is_enterprise: false, lang: 'en' }, sessions, userId);
+    { is_enterprise: false, lang: 'id' }, sessions, userId);
   const data = (res && res.data) || {};
   return data.balance || {};
 }
 
 async function getTiering(session, sessions, userId) {
   const res = await apiRequest(session, 'gamification/api/v8/loyalties/tiering/info',
-    { is_enterprise: false, lang: 'en' }, sessions, userId);
+    { is_enterprise: false, lang: 'id' }, sessions, userId);
   return (res && res.data) || {};
 }
 
 async function getQuotas(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/packages/quota-details',
-    { is_enterprise: false, lang: 'en', family_member_id: '' }, sessions, userId);
+    { is_enterprise: false, lang: 'id', family_member_id: '' }, sessions, userId);
   const data = successData(res);
   if (!data) throw new Error(serverMessage(res, 'Gagal mengambil paket saya.'));
   return Array.isArray(data.quotas) ? data.quotas : [];
@@ -537,21 +538,21 @@ async function getQuotas(session, sessions, userId) {
 
 async function getHistory(session, sessions, userId) {
   const res = await apiRequest(session, 'payments/api/v8/transaction-history',
-    { is_enterprise: false, lang: 'en' }, sessions, userId);
+    { is_enterprise: false, lang: 'id' }, sessions, userId);
   const data = (res && res.data) || {};
   return Array.isArray(data.list) ? data.list : [];
 }
 
 async function getNotifications(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/notification-non-grouping',
-    { is_enterprise: false, lang: 'en' }, sessions, userId);
+    { is_enterprise: false, lang: 'id' }, sessions, userId);
   const data = (res && res.data) || {};
   return Array.isArray(data.notifications) ? data.notifications : [];
 }
 
 async function markNotificationRead(session, sessions, userId, notificationId) {
   return apiRequest(session, 'api/v8/notification/detail',
-    { notification_id: notificationId, is_enterprise: false, lang: 'en' }, sessions, userId);
+    { notification_id: notificationId, is_enterprise: false, lang: 'id' }, sessions, userId);
 }
 
 /* ---------------- settlement (api/purchase/) ---------------- */
@@ -569,7 +570,7 @@ function joinItemCodes(items) {
 
 async function interceptPage(session, sessions, userId, optionCode) {
   return apiRequest(session, 'misc/api/v8/utility/intercept-page',
-    { is_enterprise: false, lang: 'en', package_option_code: optionCode }, sessions, userId);
+    { is_enterprise: false, lang: 'id', package_option_code: optionCode }, sessions, userId);
 }
 
 async function fetchPaymentToken(session, sessions, userId, itemCode, tokenConfirmation) {
@@ -577,7 +578,7 @@ async function fetchPaymentToken(session, sessions, userId, itemCode, tokenConfi
     payment_type: 'PURCHASE',
     is_enterprise: false,
     payment_target: itemCode,
-    lang: 'en',
+    lang: 'id',
     is_referral: false,
     token_confirmation: tokenConfirmation,
   }, sessions, userId);
@@ -619,7 +620,7 @@ async function settle(session, sessions, userId, {
       fingerprint: '',
       autobuy_threshold_setting: { label: '', type: '', value: 0 },
       is_use_point: false,
-      lang: 'en',
+      lang: 'id',
       payment_method: 'BALANCE',
       timestamp: tsToSign,
       points_gained: 0,
@@ -701,7 +702,7 @@ async function settle(session, sessions, userId, {
       total_amount: amount,
       total_fee: 0,
       is_use_point: false,
-      lang: 'en',
+      lang: 'id',
       items,
       verification_token: tokenPayment,
       payment_method: 'QRIS',
@@ -730,7 +731,7 @@ async function settle(session, sessions, userId, {
       total_amount: amount,
       total_fee: 0,
       is_use_point: false,
-      lang: 'en',
+      lang: 'id',
       items,
       verification_token: tokenPayment,
       payment_method: method,
@@ -747,7 +748,7 @@ async function getQrisCode(session, sessions, userId, transactionId) {
   const res = await apiRequest(session, 'payments/api/v8/pending-detail', {
     transaction_id: transactionId,
     is_enterprise: false,
-    lang: 'en',
+    lang: 'id',
     status: '',
   }, sessions, userId);
   const data = successData(res);
@@ -774,7 +775,7 @@ async function settleBounty(session, detail) {
     fingerprint: '',
     autobuy_threshold_setting: { label: '', type: '', value: 0 },
     is_use_point: false,
-    lang: 'en',
+    lang: 'id',
     payment_method: 'BALANCE',
     timestamp: detail.timestamp,
     points_gained: 0,
@@ -839,7 +840,7 @@ async function settleLoyalty(session, detail) {
     partner: '',
     is_enterprise: false,
     item_name: '',
-    lang: 'en',
+    lang: 'id',
     points: detail.price,
     timestamp: detail.timestamp,
     token_confirmation: detail.tokenConfirmation,
@@ -857,7 +858,7 @@ async function bountyAllotment(session, detail, destinationMsisdn) {
     item_code: detail.optionCode,
     is_enterprise: false,
     item_name: detail.optionName,
-    lang: 'en',
+    lang: 'id',
     timestamp: detail.timestamp,
     token_confirmation: detail.tokenConfirmation,
   };
@@ -928,7 +929,7 @@ function createXlSessionsStore(options = {}) {
 /* ---------------- handler bot (khusus owner, untuk tes) ---------------- */
 
 function createXlHandler(deps) {
-  const { ownerId, sendMessage, answerCallback, sessions, formatRp } = deps;
+  const { ownerId, sendMessage, sendPhoto, answerCallback, sessions, formatRp } = deps;
   const states = new Map();
   const fmtRp = typeof formatRp === 'function'
     ? formatRp
@@ -967,15 +968,15 @@ function createXlHandler(deps) {
     } else {
       rows.push([{ text: 'Profil & Pulsa', callback_data: 'xl:profile' }]);
       rows.push([{ text: 'Paket Saya', callback_data: 'xl:quota' }]);
-      rows.push([{ text: 'Promo (Segments)', callback_data: 'xl:segments' }]);
-      rows.push([{ text: 'Family List', callback_data: 'xl:family' }]);
-      rows.push([{ text: 'Store Packages', callback_data: 'xl:store' }]);
-      rows.push([{ text: 'Redeemables', callback_data: 'xl:redeemables' }]);
+      rows.push([{ text: 'Promo', callback_data: 'xl:segments' }]);
+      rows.push([{ text: 'Daftar Family', callback_data: 'xl:family' }]);
+      rows.push([{ text: 'Paket di Toko', callback_data: 'xl:store' }]);
+      rows.push([{ text: 'Tukar Bonus', callback_data: 'xl:redeemables' }]);
       rows.push([{ text: 'Paket HOT', callback_data: 'xl:hot' }]);
       rows.push([{ text: 'Notifikasi', callback_data: 'xl:notif' }]);
       rows.push([{ text: 'Poin & Tier', callback_data: 'xl:tier' }]);
       rows.push([{ text: 'Riwayat Transaksi', callback_data: 'xl:history' }]);
-      rows.push([{ text: 'Bookmark Saya', callback_data: 'xl:bookmark' }]);
+      rows.push([{ text: 'Paket Tersimpan', callback_data: 'xl:bookmark' }]);
       rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
     }
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
@@ -1040,12 +1041,12 @@ function createXlHandler(deps) {
         `Pembayaran: ${paymentFor}`,
       ];
       if (opt.validity) lines.push(`Masa aktif: ${opt.validity}`);
-      if (opt.point !== undefined) lines.push(`Point: ${opt.point}`);
-      if (fam.plan_type) lines.push(`Plan: ${fam.plan_type}`);
-      if (detail.familyCode) lines.push(`Family Code: ${detail.familyCode}`);
+      if (opt.point !== undefined) lines.push(`Poin: ${opt.point}`);
+      if (fam.plan_type) lines.push(`Jenis: ${fam.plan_type}`);
+      if (detail.familyCode) lines.push(`Kode Family: ${detail.familyCode}`);
       const benefits = Array.isArray(opt.benefits) ? opt.benefits : [];
       if (benefits.length) {
-        lines.push('', 'Benefit:');
+        lines.push('', 'Manfaat:');
         for (const b of benefits.slice(0, 10)) {
           let extra = '';
           if (b.data_type === 'DATA' && b.total > 0) extra = ` - ${formatQuotaByte(b.total)}`;
@@ -1058,7 +1059,7 @@ function createXlHandler(deps) {
       }
       const addons = await getAddons(session, sessions, ctx.userId, optionCode).catch(() => ({}));
       if (addons && typeof addons === 'object' && Object.keys(addons).length) {
-        lines.push('', 'Addon:');
+        lines.push('', 'Tambahan:');
         for (const [code, val] of Object.entries(addons).slice(0, 10)) {
           lines.push(`- ${code}${val && val.name ? ` - ${val.name}` : ''}`);
         }
@@ -1076,7 +1077,7 @@ function createXlHandler(deps) {
         rows.push([{ text: 'Beli Poin (Loyalty)', callback_data: 'xl:loyalty' }]);
       }
       if (optionOrder !== -1) {
-        rows.push([{ text: 'Simpan Bookmark', callback_data: 'xl:savebm' }]);
+        rows.push([{ text: 'Simpan Paket', callback_data: 'xl:savebm' }]);
       }
       rows.push(menuRow());
       await send(ctx, lines.join('\n'), rows);
@@ -1095,7 +1096,7 @@ function createXlHandler(deps) {
       if (!data) throw new Error('Gagal memuat data family.');
       const fam = data.package_family || {};
       const packages = [];
-      const lines = [fam.name || 'Family', `Family Code: ${familyCode}`];
+      const lines = [fam.name || 'Family', `Kode Family: ${familyCode}`];
       if (fam.package_family_type) lines.push(`Tipe: ${fam.package_family_type}`);
       for (const variant of data.package_variants || []) {
         lines.push('', variant.name || '');
@@ -1168,9 +1169,9 @@ function createXlHandler(deps) {
     const st = stateFor(ctx.userId);
     try {
       const families = await getFamilyList(session, sessions, ctx.userId, 'PREPAID', false);
-      if (!families.length) throw new Error('Family list kosong dari server.');
+      if (!families.length) throw new Error('Daftar family kosong dari server.');
       st.families = families;
-      const lines = ['Family List', ...families.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.id || ''}`)];
+      const lines = ['Daftar Family', ...families.slice(0, 30).map((f, i) => `${i + 1}. ${f.label || f.id || ''}`)];
       const rows = families.slice(0, 30).map((f, i) => [
         { text: `${i + 1}. ${String(f.label || f.id || '').slice(0, 45)}`, callback_data: `xl:fam:${i}` },
       ]);
@@ -1197,7 +1198,7 @@ function createXlHandler(deps) {
       const current = ((page % totalPages) + totalPages) % totalPages;
       st.storePage = current;
       const items = packages.slice(current * pageSize, (current + 1) * pageSize);
-      const lines = [`Store Packages (${packages.length})`, `Halaman ${current + 1}/${totalPages}`];
+      const lines = [`Paket di Toko (${packages.length})`, `Halaman ${current + 1}/${totalPages}`];
       const rows = [];
       items.forEach((pkg, idx) => {
         const globalIdx = current * pageSize + idx;
@@ -1224,7 +1225,7 @@ function createXlHandler(deps) {
     try {
       const categories = await getRedeemables(session, sessions, ctx.userId, false);
       const items = [];
-      const lines = ['Redeemables'];
+      const lines = ['Tukar Bonus'];
       for (const cat of categories) {
         const pkgs = Array.isArray(cat.redeemables) ? cat.redeemables : [];
         if (!pkgs.length) continue;
@@ -1240,7 +1241,7 @@ function createXlHandler(deps) {
         }
         if (items.length >= 30) break;
       }
-      if (!items.length) throw new Error('Tidak ada redeemables.');
+      if (!items.length) throw new Error('Tidak ada bonus yang bisa ditukar.');
       st.redeemItems = items;
       const rows = items.map((item, i) => [
         { text: `${i + 1}. ${item.name.slice(0, 45)}`, callback_data: `xl:red:${i}` },
@@ -1505,10 +1506,10 @@ function createXlHandler(deps) {
     const items = loadBookmarks(ctx.userId);
     st.bookmarks = items;
     if (!items.length) {
-      await send(ctx, 'Bookmark kosong. Buka Family List, tekan paket, simpan dari detail.', [menuRow()]);
+      await send(ctx, 'Belum ada paket tersimpan. Buka Daftar Family, tekan paket, simpan dari detail.', [menuRow()]);
       return;
     }
-    const lines = ['Bookmark Saya'];
+    const lines = ['Paket Tersimpan'];
     const rows = [];
     items.slice(0, 30).forEach((bm, i) => {
       const label = `${bm.family_name} - ${bm.variant_name} - ${bm.option_name}`;
@@ -1529,12 +1530,12 @@ function createXlHandler(deps) {
     if (!session || !bm) { await showMenu(ctx); return; }
     try {
       const familyData = await getFamily(session, sessions, ctx.userId, bm.family_code, bm.is_enterprise);
-      if (!familyData) throw new Error('Gagal mengambil data family bookmark.');
+      if (!familyData) throw new Error('Gagal mengambil data family paket tersimpan.');
       const detail = await getPackageDetails(
         session, sessions, ctx.userId, bm.family_code, bm.variant_name, bm.order, bm.is_enterprise,
       );
       const optionCode = detail && detail.package_option && detail.package_option.package_option_code;
-      if (!optionCode) throw new Error('Detail bookmark kosong dari server.');
+      if (!optionCode) throw new Error('Detail paket tersimpan kosong dari server.');
       await showDetail(ctx, optionCode, { optionOrder: bm.order, isEnterprise: Boolean(bm.is_enterprise) });
     } catch (err) {
       await fail(ctx, err);
@@ -1549,15 +1550,29 @@ function createXlHandler(deps) {
     if (!buy) { await showMenu(ctx); return; }
     const amount = resolveAmount(buy.items, buy.overwriteAmount, buy.amountIdx);
     st.pendingBuy = { method, walletNumber };
+    const methodLabel = method === 'BALANCE' ? 'Pulsa' : method;
     const lines = [
       `Beli ${buy.name}`,
-      `Metode: ${method}`,
+      `Metode: ${methodLabel}`,
       `Total: ${fmtRp(amount)}`,
     ];
-    if (method === 'BALANCE' && buy.overwriteAmount === -1 && buy.items.length > 1) {
-      lines.push(`Pastikan saldo KURANG DARI ${fmtRp(buy.items[buy.items.length - 1].item_price)}.`);
+    if (method === 'BALANCE') {
+      const session = requireSession(ctx);
+      if (session) {
+        const balance = await getBalance(session, sessions, ctx.userId).catch(() => null);
+        if (balance) {
+          const pulsa = Number(balance.remaining ?? 0);
+          lines.push(`Pulsa kamu: ${fmtRp(pulsa)}`);
+          if (buy.items.length === 1 && pulsa < amount) {
+            lines.push('Pulsa tidak cukup untuk paket ini. Isi pulsa dulu atau bayar pakai QRIS/e-wallet.');
+          }
+        }
+      }
+      if (buy.overwriteAmount === -1 && buy.items.length > 1) {
+        lines.push(`Pastikan pulsa KURANG DARI ${fmtRp(buy.items[buy.items.length - 1].item_price)}.`);
+      }
     }
-    if (walletNumber) lines.push(`Nomor wallet: ${walletNumber}`);
+    if (walletNumber) lines.push(`Nomor e-wallet: ${walletNumber}`);
     await send(ctx, lines.join('\n'), [
       [{ text: 'Ya, Beli', callback_data: 'xl:buyok' }],
       [{ text: 'Batal', callback_data: 'xl:menu' }],
@@ -1590,20 +1605,38 @@ function createXlHandler(deps) {
       }
       if (pending.method === 'QRIS') {
         const transactionCode = res.data && res.data.transaction_code;
-        if (!transactionCode) throw new Error('Transaksi QRIS dibuat tapi transaction_code kosong.');
+        if (!transactionCode) throw new Error('Transaksi QRIS dibuat tapi kodenya kosong dari server.');
         const qrCode = await getQrisCode(session, sessions, ctx.userId, transactionCode);
-        const qrB64 = Buffer.from(qrCode, 'utf8').toString('base64')
-          .replace(/\+/g, '-').replace(/\//g, '_');
-        await send(ctx, [
-          'Transaksi QRIS dibuat. Bayar pakai data QRIS ini:',
-          '',
-          qrCode,
-          '',
-          'Atau buka link viewer QRIS:',
-          `${QRIS_VIEWER_URL}${qrB64}`,
-        ].join('\n'), [menuRow()]);
+        const amount = resolveAmount(buy.items, buy.overwriteAmount, buy.amountIdx);
+        const caption = `QRIS ${buy.name}\nTotal: ${fmtRp(amount)}\nScan gambar QR ini untuk bayar.`;
+        let sentPhoto = false;
+        if (typeof sendPhoto === 'function') {
+          try {
+            const qr = qrcode(0, 'M');
+            qr.addData(qrCode);
+            qr.make();
+            const svg = qr.createSvgTag({ cellSize: 8, margin: 16, scalable: true });
+            await sendPhoto(ctx.chatId,
+              `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`,
+              caption);
+            sentPhoto = true;
+          } catch {
+            sentPhoto = false;
+          }
+        }
+        if (sentPhoto) {
+          await send(ctx, 'Kalau sudah bayar, paket aktif otomatis. Cek di Paket Saya.', [menuRow()]);
+        } else {
+          const qrB64 = Buffer.from(qrCode, 'utf8').toString('base64')
+            .replace(/\+/g, '-').replace(/\//g, '_');
+          await send(ctx, [
+            caption,
+            '',
+            `Buka link ini untuk lihat QR-nya:\n${QRIS_VIEWER_URL}${qrB64}`,
+          ].join('\n'), [menuRow()]);
+        }
       } else if (pending.method === 'BALANCE') {
-        await send(ctx, 'Pembelian selesai.', [menuRow()]);
+        await send(ctx, 'Permintaan pembelian terkirim. Kalau pulsa cukup, paket aktif dan ada SMS konfirmasi dari XL. Cek di Paket Saya.', [menuRow()]);
       } else if (pending.method === 'OVO') {
         await send(ctx, 'Silakan buka aplikasi OVO untuk menyelesaikan pembayaran.', [menuRow()]);
       } else {
@@ -1871,7 +1904,7 @@ function createXlHandler(deps) {
         await openBookmark(ctx, Number(data.slice('xl:bm:'.length)));
       } else if (data === 'xl:savebm') {
         if (!st.detail || st.detail.optionOrder === -1) {
-          await send(ctx, 'Bookmark hanya bisa dari daftar family.', [menuRow()]);
+          await send(ctx, 'Paket hanya bisa disimpan dari daftar family.', [menuRow()]);
         } else {
           const items = loadBookmarks(ctx.userId);
           const entry = {
@@ -1888,7 +1921,7 @@ function createXlHandler(deps) {
             items.push(entry);
             saveBookmarks(ctx.userId, items);
           }
-          await send(ctx, exists ? 'Paket sudah ada di bookmark.' : 'Paket ditambahkan ke bookmark.', [menuRow()]);
+          await send(ctx, exists ? 'Paket sudah tersimpan.' : 'Paket disimpan.', [menuRow()]);
         }
       } else if (data === 'xl:buy:BALANCE' || data === 'xl:buy:QRIS') {
         await confirmBuy(ctx, data.slice('xl:buy:'.length));

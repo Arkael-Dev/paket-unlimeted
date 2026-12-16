@@ -289,6 +289,7 @@ const buyer = createBuyerHandler({
 const xl = createXlHandler({
   ownerId: OWNER_ID,
   sendMessage,
+  sendPhoto: sendQrPhoto,
   answerCallback,
   sessions: createXlSessionsStore({ secret: SESSION_SECRET }),
   formatRp: sf.formatRp,
