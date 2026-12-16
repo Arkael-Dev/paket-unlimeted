@@ -1958,10 +1958,14 @@ function createXlHandler(deps) {
         await showStore(ctx, Number(data.slice('xl:storepage:'.length)) || 0);
       } else if (data.startsWith('xl:storepkg:')) {
         const pkg = (st.storeItems || [])[Number(data.slice('xl:storepkg:'.length))];
-        if (!pkg || !pkg.package_option_code) await showStore(ctx, st.storePage || 0);
-        else {
+        if (pkg) {
           console.error(`[xl] toko item keys=${Object.keys(pkg).join(',')} title=${pkg.title || pkg.package_name || pkg.name || ''} price=${pkg.discounted_price ?? pkg.price ?? ''}`);
-          await showDetail(ctx, pkg.package_option_code, {
+        }
+        const storeOptionCode = pkg && (pkg.package_option_code || pkg.option_code || pkg.code || '');
+        if (!pkg || !storeOptionCode) {
+          await send(ctx, 'Paket ini tidak membawa kode paket dari server, jadi detailnya tidak bisa dibuka. Coba paket lain atau lewat Daftar Family.', [menuRow()]);
+        } else {
+          await showDetail(ctx, storeOptionCode, {
             isEnterprise: false,
             familyCode: pkg.package_family_code || pkg.family_code || '',
             variantCode: pkg.package_variant_code || pkg.variant_code || '',
