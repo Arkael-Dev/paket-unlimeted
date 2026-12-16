@@ -1003,6 +1003,27 @@ function createXlSessionsStore(options = {}) {
 
 function createXlHandler(deps) {
   const { ownerId, sendMessage, sendPhoto, answerCallback, sessions, formatRp, onDigitalBuy } = deps;
+  /* Axis memakai mesin XL Axiata yang sama (satu backend CIAM/myXL),
+   * tetapi label, callback, dan sesi terpisah dari XL. */
+  const operator = deps.operator === 'axis' ? 'axis' : 'xl';
+  const opLabel = operator === 'axis' ? 'Axis' : 'XL';
+  const cbPrefix = operator + ':';
+  function opText(text) {
+    if (operator !== 'axis') return String(text);
+    return String(text)
+      .replace(/aplikasi myXL/g, 'aplikasi AXISnet')
+      .replace(/\bmyXL\b/g, 'AXISnet')
+      .replace(/\bXL\b/g, 'Axis');
+  }
+  function opRows(rows) {
+    if (operator !== 'axis' || !rows) return rows;
+    return rows.map((row) => row.map((b) => ({
+      ...b,
+      text: opText(b.text || ''),
+      callback_data: b.callback_data && b.callback_data.startsWith('xl:')
+        ? 'axis:' + b.callback_data.slice(3) : b.callback_data,
+    })));
+  }
   const states = new Map();
   const fmtRp = typeof formatRp === 'function'
     ? formatRp
@@ -1022,8 +1043,8 @@ function createXlHandler(deps) {
     return [{ text: 'Menu XL', callback_data: 'xl:menu' }];
   }
   async function send(ctx, text, rows) {
-    const extra = rows ? { reply_markup: { inline_keyboard: rows } } : {};
-    await sendMessage(ctx.chatId, String(text).slice(0, 3900), extra);
+    const extra = rows ? { reply_markup: { inline_keyboard: opRows(rows) } } : {};
+    await sendMessage(ctx.chatId, opText(text).slice(0, 3900), extra);
   }
   async function fail(ctx, err) {
     const msg = String((err && err.message) || err || '');
@@ -1867,15 +1888,16 @@ function createXlHandler(deps) {
 
   async function handleCallback(cb) {
     if (!cb || !cb.from) return false;
-    const data = cb.data || '';
-    if (!data.startsWith('xl:')) return false;
+    const rawData = cb.data || '';
+    if (!rawData.startsWith(cbPrefix)) return false;
+    const data = 'xl:' + rawData.slice(cbPrefix.length);
     const ctx = {
       chatId: cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id,
       userId: cb.from.id,
     };
     if (cb.message && cb.message.chat && cb.message.chat.type && cb.message.chat.type !== 'private') {
       if (typeof answerCallback === 'function') {
-        await answerCallback(cb.id, 'XL hanya di chat pribadi bot, bukan di grup.', true).catch(() => {});
+        await answerCallback(cb.id, `${opLabel} hanya di chat pribadi bot, bukan di grup.`, true).catch(() => {});
       }
       return true;
     }

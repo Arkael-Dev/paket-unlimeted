@@ -51,7 +51,7 @@ function createAdminFeeHandler(deps) {
   function proofCaption(order, from) {
     if (isDigital(order)) {
       const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
-      return ['Bukti bayar digital admin ' + (order.operator === 'xl' ? 'XL' : 'Smartfren'), '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Harga paket: ${formatRp(order.price)}`, `Total: ${formatRp(order.total)}`, `Nominal unik QRIS ${order.merchant === 'shopee' ? 'ShopeePay' : 'GoPay'}: ${formatRp(order.payAmount || order.total)}`, `Pengirim: ${username} (ID ${from ? from.id : '-'})`, '', 'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui bot membuatkan QRIS paket operator untuk dibayar admin dari uang pembeli.'].join('\n');
+      return ['Bukti bayar digital admin ' + (order.operator === 'axis' ? 'Axis' : order.operator === 'xl' ? 'XL' : 'Smartfren'), '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Harga paket: ${formatRp(order.price)}`, `Total: ${formatRp(order.total)}`, `Nominal unik QRIS ${order.merchant === 'shopee' ? 'ShopeePay' : 'GoPay'}: ${formatRp(order.payAmount || order.total)}`, `Pengirim: ${username} (ID ${from ? from.id : '-'})`, '', 'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui bot membuatkan QRIS paket operator untuk dibayar admin dari uang pembeli.'].join('\n');
     }
     const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
     return [

@@ -325,7 +325,7 @@ async function sendDigitalOrder(ctx, info) {
   await sendMessage(
     ctx.chatId,
     [
-      `Bayar Digital Admin ${info.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Bayar Digital Admin ${info.operator === 'axis' ? 'Axis' : info.operator === 'xl' ? 'XL' : 'Smartfren'}`,
       '',
       `Paket: ${info.name || info.sku}`,
       `Harga paket: ${sf.formatRp(info.price)}`,
@@ -405,6 +405,21 @@ const xl = createXlHandler({
   sessions: xlSessions,
   formatRp: sf.formatRp,
   onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'xl', ...info }),
+});
+/* Axis: mesin XL Axiata yang sama, sesi terpisah dari XL. */
+const axisSessions = createXlSessionsStore({
+  secret: SESSION_SECRET,
+  file: require('node:path').join(__dirname, 'data', 'axis-sessions.enc'),
+});
+const axis = createXlHandler({
+  ownerId: OWNER_ID,
+  operator: 'axis',
+  sendMessage,
+  sendPhoto: sendQrPhoto,
+  answerCallback,
+  sessions: axisSessions,
+  formatRp: sf.formatRp,
+  onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'axis', ...info }),
 });
 
 /* ---------------- bukti digital otomatis (vision) ---------------- */
@@ -567,7 +582,7 @@ async function handleDigitalProof(msg, orderArg) {
       'Bukti bayar digital lunas otomatis (vision)',
       '',
       `Kode order: ${approved.id}`,
-      `Operator: ${approved.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Operator: ${approved.operator === 'axis' ? 'Axis' : approved.operator === 'xl' ? 'XL' : 'Smartfren'}`,
       `Nomor: ${approved.mdn}`,
       `Paket: ${approved.name || approved.sku}`,
       `Nominal unik: ${sf.formatRp(approved.payAmount)} via QRIS ${merchantLabel(approved)}`,
@@ -593,7 +608,7 @@ async function handleDigitalProof(msg, orderArg) {
     'Bukti bayar digital perlu dicek admin',
     '',
     `Kode order: ${updated.id}`,
-    `Operator: ${updated.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+    `Operator: ${updated.operator === 'axis' ? 'Axis' : updated.operator === 'xl' ? 'XL' : 'Smartfren'}`,
     `Nomor: ${updated.mdn}`,
     `Paket: ${updated.name || updated.sku}`,
     `Nominal unik: ${sf.formatRp(updated.payAmount || updated.total)} via QRIS ${merchantLabel(updated)}`,
@@ -633,7 +648,7 @@ async function buyDigitalPackage(orderArg) {
   if (digitalBuyLocks.has(order.id)) return false;
   digitalBuyLocks.add(order.id);
   try {
-    const result = order.operator === 'xl'
+    const result = (order.operator === 'xl' || order.operator === 'axis')
       ? await buyXlDigitalPackage(order)
       : await buySmartfrenDigitalPackage(order);
     orders.markUsed(order.id);
@@ -642,7 +657,7 @@ async function buyDigitalPackage(orderArg) {
       'QRIS paket operator untuk dibayar admin',
       '',
       `Kode order: ${order.id}`,
-      `Operator: ${order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Operator: ${order.operator === 'axis' ? 'Axis' : order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
       `Nomor pembeli: ${order.mdn}`,
       `Paket: ${order.name || order.sku}`,
       `Bayar tepat ${sf.formatRp(result.amount)} dari uang pembeli yang sudah masuk ke QRIS ${merchantLabel(order)}.`,
@@ -673,7 +688,7 @@ async function buyDigitalPackage(orderArg) {
       'Pembelian paket digital gagal dibuatkan otomatis',
       '',
       `Kode order: ${order.id}`,
-      `Operator: ${order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+      `Operator: ${order.operator === 'axis' ? 'Axis' : order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
       `Nomor pembeli: ${order.mdn}`,
       `Paket: ${order.name || order.sku}`,
       `Sebab: ${message}`,
@@ -719,11 +734,13 @@ async function buySmartfrenDigitalPackage(order) {
 }
 
 async function buyXlDigitalPackage(order) {
-  const session = xlSessions.get(order.telegramUserId);
-  if (!session) throw new Error('Sesi XL pembeli tidak ada, pembeli perlu login XL lagi.');
+  const opSessions = order.operator === 'axis' ? axisSessions : xlSessions;
+  const opLabel = order.operator === 'axis' ? 'Axis' : 'XL';
+  const session = opSessions.get(order.telegramUserId);
+  if (!session) throw new Error(`Sesi ${opLabel} pembeli tidak ada, pembeli perlu login ${opLabel} lagi.`);
   const digits = (v) => String(v || '').replace(/\D/g, '').replace(/^0/, '62');
   if (digits(session.phone || session.msisdn) !== digits(order.mdn)) {
-    throw new Error('Sesi XL pembeli tidak sama dengan nomor order.');
+    throw new Error(`Sesi ${opLabel} pembeli tidak sama dengan nomor order.`);
   }
   const xlBuy = order.xlBuy;
   if (!xlBuy || !Array.isArray(xlBuy.items) || !xlBuy.items.length) {
@@ -731,7 +748,7 @@ async function buyXlDigitalPackage(order) {
   }
   const items = [];
   for (const item of xlBuy.items) {
-    const pkg = await xlApi.getPackage(session, xlSessions, order.telegramUserId, item.item_code);
+    const pkg = await xlApi.getPackage(session, opSessions, order.telegramUserId, item.item_code);
     const option = pkg.package_option || {};
     items.push({
       item_code: option.package_option_code || item.item_code,
@@ -746,7 +763,7 @@ async function buyXlDigitalPackage(order) {
   if (amount !== Number(order.price)) {
     throw new Error(`Harga paket XL berubah (${sf.formatRp(order.price)} menjadi ${sf.formatRp(amount)}), perlu keputusan admin.`);
   }
-  const res = await xlApi.settle(session, xlSessions, order.telegramUserId, {
+  const res = await xlApi.settle(session, opSessions, order.telegramUserId, {
     items,
     paymentFor: xlBuy.paymentFor || 'BUY_PACKAGE',
     method: 'QRIS',
@@ -759,7 +776,7 @@ async function buyXlDigitalPackage(order) {
   }
   const transactionCode = res.data && res.data.transaction_code;
   if (!transactionCode) throw new Error('Transaksi QRIS XL dibuat tapi kodenya kosong dari server.');
-  const qrCode = await xlApi.getQrisCode(session, xlSessions, order.telegramUserId, transactionCode);
+  const qrCode = await xlApi.getQrisCode(session, opSessions, order.telegramUserId, transactionCode);
   return { qrBuffer: xlApi.qrPngBuffer(qrCode), amount };
 }
 
@@ -875,6 +892,7 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
     [{ text: 'Login Smartfren', callback_data: 'login' }],
     [{ text: 'Menu XL', callback_data: 'xl:menu' }],
+    [{ text: 'Menu Axis', callback_data: 'axis:menu' }],
   ];
   if (loggedIn) {
     rows.push(
@@ -2280,6 +2298,7 @@ async function handleMessage(msg) {
   }
   /* Input alur XL (nomor, OTP, nomor wallet), chat pribadi saja. */
   if (await xl.handleMessage(msg)) return;
+  if (await axis.handleMessage(msg)) return;
   if (!isOwnerCtx(ctx) && !st.step && /\bAP-[A-Z0-9]{6}\b/i.test(text)) {
     // Kode order dikirim sebagai teks: arahkan ke kirim foto bukti.
     await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
@@ -2315,9 +2334,9 @@ async function handleCallback(cb) {
     await adminFee.handleDecisionCallback(cb);
     return;
   }
-  if (data.startsWith('xl:')) {
+  if (data.startsWith('xl:') || data.startsWith('axis:')) {
     try {
-      await xl.handleCallback(cb);
+      await (data.startsWith('axis:') ? axis : xl).handleCallback(cb);
     } catch (err) {
       const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
       await sendMessage(chatId, `Gagal: ${friendlyErrorMessage(err)}`, {

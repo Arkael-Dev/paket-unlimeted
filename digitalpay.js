@@ -78,7 +78,7 @@ function merchantLabel(order) {
 function digitalCaption(order, formatRp) {
   const payAmount = Number(order.payAmount) || order.total;
   return [
-    `Bayar Digital Admin ${order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
+    `Bayar Digital Admin ${order.operator === 'axis' ? 'Axis' : order.operator === 'xl' ? 'XL' : 'Smartfren'}`,
     '',
     `Paket: ${order.name || order.sku}`,
     `Harga paket: ${formatRp(order.price)}`,
