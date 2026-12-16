@@ -28,8 +28,9 @@ const CIAM_BASE = 'https://ciam.telkomsel.com';
 const CIAM_REALM = 'tsel';
 // Issuer callback live berbentuk https://am/am/oauth2/... (host
 // 'am'), bukan host CIAM. Jalur issuer sebagai endpoint token
-// terbukti ditolak WAF HTTP 432, jadi konstanta ini hanya untuk
-// cek iss; endpoint token tetap jalur lama /iam/v1/...
+// terbukti ditolak WAF HTTP 432. Konstanta ini hanya diagnostik:
+// iss tidak boleh menggagalkan login (authorize 302 + code valid
+// pernah diblokir gerbang iss); endpoint token tetap /iam/v1/...
 const OAUTH_ISSUER = 'https://am/am/oauth2/tsel/mytelkomsel/web';
 const LOGIN_ORIGIN = 'https://my.telkomsel.com';
 const API_BASE = 'https://tdw.telkomsel.com';
@@ -488,16 +489,9 @@ function createTelkomselProvider(options = {}) {
       `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 
-    if (!callbackIssMatch) {
-      throw stageError(
-        'authorize',
-        authorize.status,
-        'Issuer OAuth callback tidak dikenal.',
-        [otp, pending.authId, res.json.tokenId, code, pending.phone],
-        'OTP_CONSUMED',
-        diag,
-      );
-    }
+    // iss hanya diagnostik di diag, bukan gerbang: authorize 302
+    // dengan code, client callback cocok, dan redirect persis
+    // harus lanjut ke ambil token walau iss tidak cocok persis.
     // Konstruksi access_token web non-PKCE dari bundle: parameter
     // di query string, body kosong, client lama + secret ikut,
     // tanpa code_verifier dan tanpa Authorization Basic. Header

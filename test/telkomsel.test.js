@@ -348,8 +348,10 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
         otpClientId = init.headers['Am-Clientid'];
       }
       const next = responses.shift();
+      // iss sengaja tidak cocok persis: gerbang iss sudah dihapus,
+      // alur harus tetap lanjut ke ambil token (iss diagnostik saja).
       const location = next.location
-        ? `${next.location}&iss=${encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web')}` +
+        ? `${next.location}&iss=${encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web-live')}` +
           `&client_id=${encodeURIComponent(otpClientId)}`
         : '';
       return {
@@ -376,7 +378,7 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
       assert.match(
         err.message,
-        /client callback cocok, iss cocok \(aktual: am\/am\/oauth2\/tsel\/mytelkomsel\/web\), redirect persis/,
+        /client callback cocok, iss tidak cocok \(aktual: am\/am\/oauth2\/tsel\/mytelkomsel\/web-live\), redirect persis/,
       );
       assert.match(err.message, /query callback: code,iss,client_id/);
       assert.equal(err.message.includes(otpClientId), false);
