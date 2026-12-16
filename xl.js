@@ -469,13 +469,13 @@ function createXlHandler(deps) {
 
   async function showMenu(ctx) {
     const session = sessions.get(ctx.userId);
-    const lines = ['XL/Axis (Tes)'];
+    const lines = ['XL (Tes)'];
     if (session) {
       lines.push(`Sudah login: ${session.phone}`);
     } else {
       lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
     }
-    lines.push('', 'Modul tes khusus owner. Pembelian belum dibuka.');
+    lines.push('', 'Modul tes khusus owner.');
     const rows = [];
     if (!session) rows.push([{ text: 'Login XL', callback_data: 'xl:login' }]);
     if (session) {
