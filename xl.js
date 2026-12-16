@@ -1061,6 +1061,11 @@ function createXlHandler(deps) {
   async function showMenu(ctx) {
     const session = sessions.get(ctx.userId);
     const lines = ['XL'];
+    // Axis hanya di bot dan masih tahap percobaan; label ini hanya
+    // untuk Axis, menu XL tidak berubah.
+    if (operator === 'axis') {
+      lines.push('Menu Axis ini masih tahap percobaan, fitur dan paketnya bisa berubah atau belum stabil.');
+    }
     if (session) lines.push(`Sudah login: ${session.phone}`);
     else lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
     const rows = [];

@@ -41,6 +41,7 @@ const {
 const { merchantsFromEnv, dynamicPayload } = require('./qrisdyn');
 const { readProof } = require('./proofvision');
 const { aiConfig, askAi, pendingDigitalOrders, pendingSummaryText } = require('./arkaelai');
+const { createComplaintHandler } = require('./complaint');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
@@ -420,6 +421,23 @@ const axis = createXlHandler({
   sessions: axisSessions,
   formatRp: sf.formatRp,
   onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'axis', ...info }),
+});
+
+/* Komplain semua pengguna chat pribadi -> owner, owner membalas lewat
+ * bot (complaint.js). Memulai komplain/balasan mengakhiri alur lain
+ * pengguna itu supaya teks berikutnya tidak nyasar ke alur yang salah
+ * (mis. OTP Smartfren/XL/Axis terkirim sebagai balasan komplain). */
+const complaint = createComplaintHandler({
+  ownerId: OWNER_ID,
+  sendMessage,
+  answerCallback,
+  menuKeyboard: () => backToMenuKeyboard(),
+  onFlowStart: (userId) => {
+    stateFor(userId).step = null;
+    xl.reset(userId);
+    axis.reset(userId);
+    buyer.reset(userId);
+  },
 });
 
 /* ---------------- bukti digital otomatis (vision) ---------------- */
@@ -892,7 +910,7 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
     [{ text: 'Login Smartfren', callback_data: 'login' }],
     [{ text: 'Menu XL', callback_data: 'xl:menu' }],
-    [{ text: 'Menu Axis', callback_data: 'axis:menu' }],
+    [{ text: 'Menu Axis (Percobaan)', callback_data: 'axis:menu' }],
   ];
   if (loggedIn) {
     rows.push(
@@ -908,7 +926,10 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   }
   rows.push([{ text: 'Tanya AI', callback_data: 'ai:tanya' }]);
   if (isOwner) rows.push([{ text: 'Pantau AI', callback_data: 'ai:pantau' }]);
-  rows.push([{ text: 'Bantuan', callback_data: 'bantuan' }]);
+  rows.push([
+    { text: 'Komplain', callback_data: 'komplain:start' },
+    { text: 'Bantuan', callback_data: 'bantuan' },
+  ]);
   if (isOwner) {
     rows.push([{ text: 'Pengguna Bot', callback_data: 'dev:users' }]);
   }
@@ -928,7 +949,7 @@ async function showMenu(ctx, prefix, options = {}) {
   lines.push(
     saved && saved.mdn
       ? `Nomor terhubung: ${saved.mdn}`
-      : 'Pilih operator: Smartfren atau XL.',
+      : 'Pilih operator: Smartfren, XL, atau Axis (percobaan).',
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
@@ -1064,6 +1085,7 @@ async function handleBantuan(ctx) {
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/logout - keluar login Smartfren, hapus sesi nomor terhubung (keluar XL dari Menu XL)',
       '/ai - Tanya AI soal paket Smartfren dan XL',
+      '/komplain - kirim keluhan ke admin, balasan admin dikirim lewat bot ini (bisa juga dari menu Komplain)',
       '/batal - batalkan proses yang sedang jalan',
       '',
       'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren atau XL miliknya sendiri: login OTP dulu sesuai operator, sesi tiap pengguna terpisah. Paket khusus admin Smartfren tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
@@ -2215,6 +2237,24 @@ async function handleMessage(msg) {
     );
     return;
   }
+  const peekText = (msg.text || '').trim();
+  const hasPhotoMsg = Array.isArray(msg.photo) && msg.photo.length > 0;
+  if (hasPhotoMsg) {
+    // Beralih ke alur foto bukti mengakhiri alur komplain/balas yang
+    // jalan, supaya teks sesudahnya tidak nyasar jadi keluhan/balasan.
+    complaint.cancel(ctx.userId);
+  } else if (peekText.startsWith('/')) {
+    // Perintah apa pun selain /komplain (termasuk /batal owner saat
+    // membalas komplain) mengakhiri alur komplain/balas yang jalan.
+    const peekCmd = peekText.split(/\s+/)[0].split('@')[0].toLowerCase();
+    if (peekCmd !== '/komplain') complaint.cancel(ctx.userId);
+  } else if (await complaint.handleMessage(msg)) {
+    // Keluhan pengguna yang sedang di alur Komplain, atau balasan
+    // owner sesudah menekan Balas. Didahulukan dari alur aktivasi
+    // pembeli/Smartfren/XL/Axis; memulai alur komplain sudah
+    // mengakhiri alur-alur itu (onFlowStart).
+    return;
+  }
   if (!isOwnerCtx(ctx)) {
     // Pengguna biasa: alur aktivasi pembeli yang sedang jalan
     // (nomor/OTP paket khusus admin) didahulukan, foto selalu masuk
@@ -2240,14 +2280,17 @@ async function handleMessage(msg) {
     if (cmd === '/start') {
       st.step = null;
       xl.reset(ctx.userId);
+      axis.reset(ctx.userId);
       await showMenu(ctx, null, { welcome: true });
     } else if (cmd === '/menu') {
       st.step = null;
       xl.reset(ctx.userId);
+      axis.reset(ctx.userId);
       await showMenu(ctx);
     } else if (cmd === '/batal') {
       st.step = null;
       xl.reset(ctx.userId);
+      axis.reset(ctx.userId);
       st.pkg = null;
       st.search = null;
       await showMenu(ctx, 'Dibatalkan.');
@@ -2275,6 +2318,11 @@ async function handleMessage(msg) {
       await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
         reply_markup: backToMenuKeyboard(),
       });
+    } else if (cmd === '/komplain') {
+      st.step = null;
+      // "/komplain <isi>" langsung terkirim; "/komplain" saja meminta
+      // keluhan di pesan berikutnya (complaint.js).
+      await complaint.startComplaint(msg, text.replace(/^\/komplain(@\S+)?\s*/i, ''));
     } else if (cmd === '/ai') {
       await handleAiTanya(ctx);
     } else if (cmd === '/pantau') {
@@ -2329,6 +2377,15 @@ async function handleMessage(msg) {
 async function handleCallback(cb) {
   if (!cb || !cb.from) return;
   const data = cb.data || '';
+  if (data === 'komplain:start' || data.startsWith('komplain:balas:')) {
+    // Menu Komplain semua pengguna; tombol Balas khusus owner dan
+    // targetnya divalidasi dari pemetaan token di complaint.js.
+    await complaint.handleCallback(cb);
+    return;
+  }
+  // Tombol lain apa pun berarti beralih alur: akhiri state
+  // komplain/balas pengguna itu supaya teks berikutnya tidak nyasar.
+  complaint.cancel(cb.from.id);
   if (data.startsWith('fee:')) {
     // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
     await adminFee.handleDecisionCallback(cb);

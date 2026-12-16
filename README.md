@@ -41,6 +41,19 @@ potong pulsa (login OTP nomornya sendiri, sekali pakai).
   menyarankan potong pulsa, sama seperti web.
 - Setelah pembelian berhasil, bot cek ulang dan menampilkan pulsa serta
   masa aktif terbaru.
+- **Bayar Digital Admin (Smartfren + XL)**: harga paket + markup Rp1.500,
+  pembeli memilih QRIS dinamis GoPay/ShopeePay (payload statis dari env
+  `QRIS_GOPAY`/`QRIS_SHOPEE`, `QRIS_STATIC` lama dikenali; env kosong =
+  bot bilang QRIS dinamis belum diaktifkan, tidak fallback foto statis).
+  Nominal unik total+1..99, QR berlaku 15 menit. Pembeli mengirim
+  screenshot bukti berkode order; vision (Arkael AI, `ARKAEL_AI_API_KEY`,
+  model `ARKAEL_AI_VISION_MODEL` opsional) membaca nominal unik, merchant
+  tujuan, status berhasil, dan waktu. Cocok persis = otomatis disetujui
+  lalu QRIS paket operator dibuat dari sesi pembeli dan dikirim ke admin
+  untuk dibayar dari uang pembeli (pulsa pembeli tidak dipotong, pembeli
+  tidak bayar dua kali); ragu/tidak cocok/kedaluwarsa diteruskan ke admin
+  dengan tombol Setujui/Tolak. Hash screenshot anti pakai ulang, order
+  satu kali pakai.
 - **Bukti biaya admin paket khusus admin**: pengguna web Arkael Paket yang
   membeli paket khusus admin membayar biaya admin (default Rp5.000) ke
   QRIS owner, lalu mengirim screenshot bukti + kode order (`AP-XXXXXX`)
@@ -115,6 +128,7 @@ chmod 600 /opt/paket-unlimeted/.env
 | `/cek` | Cek pulsa, masa aktif, dan paket aktif |
 | `/tembak` | Pilih paket dari katalog lengkap (Perpanjang Masa Aktif, Hot SKU, kategori, cari), lalu bayar |
 | `/login` | Login atau ganti nomor Smartfren (OTP lewat SMS) |
+| `/komplain` | Kirim keluhan ke admin (chat pribadi); admin membalas lewat bot dengan tombol Balas pada komplain itu. Menu Axis di bot masih tahap percobaan |
 | `/batal` | Batalkan proses yang sedang jalan |
 | `/bantuan` | Bantuan |
 
@@ -165,7 +179,11 @@ Tembak Paket, Paket Aktif Saya, Login / Ganti Nomor, Bantuan.
 paket-unlimeted/
   bot.js                  # bot Telegram (polling, menu, alur login & beli)
   adminfee.js             # alur bukti biaya admin: terima bukti, tombol owner
+  digitalpay.js           # bayar digital markup: nominal unik, nilai bukti
+  qrisdyn.js              # QRIS dinamis GoPay/ShopeePay dari env (pola Clipper)
+  proofvision.js          # vision pembaca screenshot bukti via Arkael AI
   buyer.js                # aktivasi pembeli disetujui: OTP, konfirmasi, potong pulsa
+  complaint.js            # komplain pengguna ke owner + balasan admin lewat bot
   orders.js               # order biaya admin bersama web (salinan identik)
   botutil.js              # util murni: label Khusus Admin, error QRIS, input SKU
   catalog.js              # katalog 196 SKU: Hot SKU, kategori, cari, pagination

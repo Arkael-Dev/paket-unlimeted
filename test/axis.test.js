@@ -24,3 +24,30 @@ test('Axis: menu terpisah berlabel Axis, callback axis:, sesi sendiri', async ()
   assert.match(bot, /axis-sessions\.enc/);
   assert.match(bot, /operator: 'axis'/);
 });
+
+test('Axis: label percobaan di tombol menu utama dan teks menu Axis, XL tidak', async () => {
+  const bot = fs.readFileSync(path.join(__dirname, '..', 'bot.js'), 'utf8');
+  assert.match(bot, /text: 'Menu Axis \(Percobaan\)', callback_data: 'axis:menu'/);
+  assert.doesNotMatch(bot, /text: 'Menu XL \(Percobaan\)'/);
+
+  const sessions = { get: () => null, set() {}, delete() {} };
+  const sentAxis = [];
+  const axis = createXlHandler({
+    operator: 'axis',
+    sendMessage: async (chatId, text, extra) => sentAxis.push({ text, extra }),
+    answerCallback: async () => {},
+    sessions,
+  });
+  await axis.handleCallback({ id: '1', data: 'axis:menu', from: { id: 7 }, message: { chat: { id: 7, type: 'private' } } });
+  assert.match(sentAxis[0].text, /tahap percobaan/);
+
+  const sentXl = [];
+  const xl = createXlHandler({
+    sendMessage: async (chatId, text, extra) => sentXl.push({ text, extra }),
+    answerCallback: async () => {},
+    sessions,
+  });
+  await xl.handleCallback({ id: '2', data: 'xl:menu', from: { id: 7 }, message: { chat: { id: 7, type: 'private' } } });
+  assert.doesNotMatch(sentXl[0].text, /percobaan/i);
+  assert.match(sentXl[0].text, /Login XL/);
+});

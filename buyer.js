@@ -601,6 +601,11 @@ function createBuyerHandler(deps) {
     offerActivation,
     approvedOrdersFor,
     activationKeyboardFor,
+    // Akhiri alur aktivasi yang sedang jalan (mis. pengguna beralih ke
+    // menu Komplain), tanpa menyentuh order/sesi tersimpan.
+    reset(userId) {
+      states.delete(String(userId));
+    },
   };
 }
 
