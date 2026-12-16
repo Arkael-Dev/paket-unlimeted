@@ -663,7 +663,7 @@ function createXlHandler(deps) {
         st.catalog = items.map((i) => ({ id: String(i.action_param || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
         const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
         rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
-        await sendMessage(ctx.chatId, items.length ? items.slice(0, 15).map((i, n) => `${n + 1}. ${i.title} - ${fmtRp(i.discounted_price || i.price)}`).join('\n') : 'Paket Unlimited kosong dari server.', { reply_markup: { inline_keyboard: rows } });
+        await sendMessage(ctx.chatId, (items.length ? items.slice(0, 15).map((i, n) => `${n + 1}. ${i.title} - ${fmtRp(i.discounted_price || i.price)}`).join('\n') : 'Paket Unlimited kosong dari server.') + '\n\nDari Paket HOT fork: Unlimited Turbo, Pros Champion 20GB + Unlimited, Shopeefood 12GB + Unlimited. Buka menu Paket HOT.', { reply_markup: { inline_keyboard: rows } });
       } catch (err) { await sendMessage(ctx.chatId, `Gagal: ${err.message}`); await showMenu(ctx); }
     } else if (data === 'xl:family' || data === 'xl:hot' || data === 'xl:bookmark') {
       const session = sessions.get(ctx.userId);
