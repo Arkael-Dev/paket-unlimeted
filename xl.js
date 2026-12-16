@@ -716,6 +716,9 @@ function createXlHandler(deps) {
           reply_markup: {
             inline_keyboard: [
               [{ text: 'Beli Potong Pulsa', callback_data: `xl:buy:${data.slice('xl:pkg:'.length)}` }],
+              [{ text: 'Beli QRIS', callback_data: `xl:buyqris:${data.slice('xl:pkg:'.length)}` }],
+              [{ text: 'Beli E-Wallet', callback_data: `xl:buyewallet:${data.slice('xl:pkg:'.length)}` }],
+              [{ text: 'Tukar Poin/Voucher', callback_data: `xl:buyredeem:${data.slice('xl:pkg:'.length)}` }],
               [{ text: 'Simpan Bookmark', callback_data: `xl:savebm:${data.slice('xl:pkg:'.length)}` }],
               [{ text: 'Katalog Paket XL', callback_data: 'xl:catalog' }],
               [{ text: 'Menu XL', callback_data: 'xl:menu' }],
@@ -751,6 +754,9 @@ function createXlHandler(deps) {
         if (!pm || pm.status !== 'SUCCESS') throw new Error((pm && pm.message) || 'Gagal ambil metode pembayaran.');
         await sendMessage(ctx.chatId, 'Metode pembayaran terbaca. Settlement potong pulsa belum dijalankan di tes ini.');
       } catch (err) { await sendMessage(ctx.chatId, `Gagal beli: ${err.message}`); }
+      await showMenu(ctx);
+    } else if (data.startsWith('xl:buyqris:') || data.startsWith('xl:buyewallet:') || data.startsWith('xl:buyredeem:')) {
+      await sendMessage(ctx.chatId, 'Jalur ini dibuka dari detail paket. Settlement QRIS/e-wallet/tukar poin mengikuti fork, tes potong pulsa dulu sampai payment-methods terbukti.');
       await showMenu(ctx);
     } else if (data.startsWith('xl:savebm:')) {
       const pkg = st.catalog && st.catalog[Number(data.slice('xl:savebm:'.length))];
