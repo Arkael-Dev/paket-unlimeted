@@ -121,25 +121,51 @@ function cookieValue(setCookies, name) {
 }
 
 /**
- * Encode parameter OAuth seperti url.Values.Encode di Go: kunci
- * diurutkan, spasi jadi +, dan karakter khusus (termasuk @ pada
- * client_secret) di-percent-encode. URLSearchParams saja tidak
- * mengurutkan kunci dan membiarkan * apa adanya.
+ * Jar cookie seperti browser (credentials: 'include' di web):
+ * SEMUA Set-Cookie dari tiap tahap disimpan dan dikirim lagi ke
+ * tahap berikutnya, nilai terbaru menang. Bot lama hanya mengambil
+ * amlbcookie + iPlanetDirectoryPro dan membuang cookie lain dari
+ * authenticate/authorize; code otorisasi bisa terikat cookie yang
+ * dibuang itu sehingga tukar token ditolak invalid_client.
+ */
+function mergeCookies(jar, setCookies) {
+  const map = new Map();
+  for (const part of String(jar || '').split(';')) {
+    const first = part.trim();
+    const eq = first.indexOf('=');
+    if (eq > 0) map.set(first.slice(0, eq), first);
+  }
+  for (const cookie of setCookies || []) {
+    const first = String(cookie).split(';')[0].trim();
+    const eq = first.indexOf('=');
+    if (eq > 0) map.set(first.slice(0, eq), first);
+  }
+  return [...map.values()].join('; ');
+}
+
+function cookieNames(jar) {
+  return String(jar || '')
+    .split(';')
+    .map((part) => part.trim().split('=')[0])
+    .filter((name) => /^[A-Za-z0-9_-]+$/.test(name));
+}
+
+/**
+ * Encode parameter OAuth seperti qs.stringify di web MyTelkomsel:
+ * urutan kunci sesuai urutan sisip (grant_type, redirect_uri,
+ * client_id, client_secret, code, response_type), spasi jadi %20,
+ * karakter khusus (termasuk @ pada client_secret) di-percent-encode.
+ * Urutan alfabetis ala Go yang dipakai sebelumnya tidak sama
+ * dengan yang dikirim browser.
  */
 function encodeOAuthParams(params) {
+  const encode = (value) =>
+    encodeURIComponent(String(value)).replace(
+      /[!'()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
   return Object.keys(params)
-    .sort()
-    .map((key) => {
-      const encode = (value) =>
-        encodeURIComponent(String(value))
-          .replace(/%20/g, '+')
-          .replace(/\*/g, '%2A')
-          .replace(/!/g, '%21')
-          .replace(/'/g, '%27')
-          .replace(/\(/g, '%28')
-          .replace(/\)/g, '%29');
-      return `${encode(key)}=${encode(params[key])}`;
-    })
+    .map((key) => `${encode(key)}=${encode(params[key])}`)
     .join('&');
 }
 
@@ -296,20 +322,16 @@ function createTelkomselProvider(options = {}) {
   }
 
   function browserHeaders(extra = {}) {
+    // Header yang benar-benar dipasang kode web: Accept saja, plus
+    // Content-Type/AM-* per tahap. Origin/Referer ditambah browser
+    // untuk fetch CORS cross-origin. Header Sec-Ch-Ua/Sec-Fetch/
+    // Priority/DNT palsu dari Node dibuang: sidik jari TLS Node
+    // tidak cocok dengan klaim Chrome itu.
     return {
       'User-Agent': USER_AGENT,
       Accept: 'application/json',
-      DNT: '1',
       Origin: LOGIN_ORIGIN,
       Referer: `${LOGIN_ORIGIN}/`,
-      'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
-      'Sec-Ch-Ua': '"Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145"',
-      'Sec-Ch-Ua-Mobile': '?0',
-      'Sec-Ch-Ua-Platform': '"Windows"',
-      'Sec-Fetch-Site': 'same-site',
-      'Sec-Fetch-Mode': 'cors',
-      'Sec-Fetch-Dest': 'empty',
-      Priority: 'u=1, i',
       ...extra,
     };
   }
@@ -339,6 +361,7 @@ function createTelkomselProvider(options = {}) {
       phone: normalized,
       authId: String(res.json.authId),
       cookie: cookieValue(res.setCookies, 'amlbcookie'),
+      cookies: mergeCookies('', res.setCookies),
       expiresAt: Date.now() + LOGIN_STATE_TTL_MS,
     };
   }
@@ -384,7 +407,8 @@ function createTelkomselProvider(options = {}) {
       'Content-Type': 'application/json',
       'Am-Clientid': CLIENT_ID,
     });
-    if (pending.cookie) headers.Cookie = pending.cookie;
+    const requestJar = pending.cookies || pending.cookie || '';
+    if (requestJar) headers.Cookie = requestJar;
     const res = await rawRequest(authenticateUrl, {
       method: 'POST',
       headers,
@@ -400,13 +424,12 @@ function createTelkomselProvider(options = {}) {
     // OTP sudah terpakai sejak titik ini. Authorize memakai cookie
     // load-balancer amlbcookie + cookie sesi tokenId, persis alur
     // referensi telbot, supaya kode otorisasi terikat sesi yang sama.
-    const sessionCookie = [
-      pending.cookie,
-      cookieValue(res.setCookies, 'iPlanetDirectoryPro') ||
+    let sessionCookie = mergeCookies(requestJar, res.setCookies);
+    if (!cookieValue(sessionCookie.split('; '), 'iPlanetDirectoryPro')) {
+      sessionCookie = mergeCookies(sessionCookie, [
         `iPlanetDirectoryPro=${res.json.tokenId}`,
-    ]
-      .filter(Boolean)
-      .join('; ');
+      ]);
+    }
 
     const authorizeParams = encodeOAuthParams({
       client_id: CLIENT_ID,
@@ -415,10 +438,9 @@ function createTelkomselProvider(options = {}) {
       nonce: 'true',
       scope: 'profile openid phone identifier',
     });
+    // Fetch web mode cors + credentials include: browser mengirim
+    // Origin juga pada authorize, jadi jangan dibuang.
     const authorizeHeaders = browserHeaders({ Cookie: sessionCookie });
-    // Referensi auth tidak mengirim Origin pada authorize; header itu
-    // hanya ada pada authenticate dan access_token.
-    delete authorizeHeaders.Origin;
     const authorize = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/authorize?${authorizeParams}`,
       {
@@ -487,7 +509,13 @@ function createTelkomselProvider(options = {}) {
       `client callback ${callbackClientMatch ? 'cocok' : 'tidak cocok'}, ` +
       `iss ${callbackIssMatch ? 'cocok' : 'tidak cocok'} (aktual: ${callbackIssActual}), ` +
       `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
-      `query callback: ${locationKeys.join(',') || '-'}`;
+      `query callback: ${locationKeys.join(',') || '-'}, ` +
+      `cookie dibawa: ${cookieNames(mergeCookies(sessionCookie, authorize.setCookies)).join(',') || '-'}`;
+
+    // Cookie yang dipasang respons authorize (302) ikut dibawa ke
+    // tukar token, persis jar browser. Nama cookie saja yang masuk
+    // diag, nilainya tidak pernah ditampilkan.
+    const tokenCookie = mergeCookies(sessionCookie, authorize.setCookies);
 
     // iss hanya diagnostik di diag, bukan gerbang: authorize 302
     // dengan code, client callback cocok, dan redirect persis
@@ -497,14 +525,18 @@ function createTelkomselProvider(options = {}) {
     // tanpa code_verifier dan tanpa Authorization Basic. Header
     // browser web membawa Origin/Referer; cookie sesi yang sama
     // dengan authorize ikut supaya code terikat sesi yang sama.
-    // Kombinasi query+Origin+cookie ini belum pernah dites live;
-    // query tanpa cookie dan Basic+body sudah gagal errorCode 4001,
-    // endpoint jalur issuer ditolak WAF HTTP 432.
+    // Query tanpa cookie dan Basic+body sudah gagal live; endpoint
+    // jalur issuer ditolak WAF HTTP 432. Yang berubah sekarang:
+    // jar cookie penuh tiap tahap (termasuk Set-Cookie authorize),
+    // urutan parameter persis qs web, Origin di authorize, header
+    // minimal, body null. Flag PKCE web terverifikasi false dari
+    // web-ui-config live 16 Des, client/secret bot sama dengan
+    // bundle web.
     const tokenParams = encodeOAuthParams({
       grant_type: 'authorization_code',
+      redirect_uri: REDIRECT_URI,
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
-      redirect_uri: REDIRECT_URI,
       code,
       response_type: 'code',
     });
@@ -513,11 +545,12 @@ function createTelkomselProvider(options = {}) {
       {
         method: 'POST',
         headers: browserHeaders({
-          Cookie: sessionCookie,
+          Cookie: tokenCookie,
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': '0',
         }),
-        body: '',
+        // Fetch web: body null (data kosong), bukan string kosong
+        // dengan Content-Length manual.
+        body: undefined,
       },
     );
     if (token.status !== 200 || !token.json || !token.json.access_token) {
@@ -552,8 +585,9 @@ function createTelkomselProvider(options = {}) {
       accept: 'application/json',
       'accept-language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
       // Format header mengikuti klien web yang diamati.
-      accessauthorization: `Bearer ${session.accessAuth}`,
-      authorization: `Bearer ${session.authorization}`,
+      // authHeaderValues sudah memberi awalan Bearer; jangan dobel.
+      accessauthorization: session.accessAuth,
+      authorization: session.authorization,
       authserver: '2',
       channelid: 'WEB',
       'content-type': 'application/json',

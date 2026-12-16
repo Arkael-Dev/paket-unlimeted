@@ -210,6 +210,7 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
         'https://my.telkomsel.com/web/callback?code=code-9&iss=' +
         encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web') +
         '&client_id=' + encodeURIComponent('e7126474617aa39eb9e484233c9b0649'),
+      cookies: ['amlbcookie=xyz; Path=/', 'cookieAuthorize=baru; Path=/'],
     },
     { status: 200, json: { access_token: 'access-9', id_token: 'id-9' } },
     { status: 200, json: { status: '00000', data: { orderid: 'ORD9', iseligible: 'true' } } },
@@ -274,8 +275,11 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(authorizeUrl.searchParams.get('response_type'), 'code');
   assert.equal(authorizeUrl.searchParams.get('nonce'), 'true');
   assert.equal(authorizeUrl.searchParams.get('scope'), 'profile openid phone identifier');
-  assert.equal(authorizeReq.init.headers.Origin, undefined);
-  assert.equal(authorizeReq.init.headers.Priority, 'u=1, i');
+  // Fetch CORS browser mengirim Origin juga di authorize; header
+  // palsu Sec-*/Priority tidak dipasang.
+  assert.equal(authorizeReq.init.headers.Origin, 'https://my.telkomsel.com');
+  assert.equal(authorizeReq.init.headers.Priority, undefined);
+  assert.equal(authorizeReq.init.headers['Sec-Fetch-Mode'], undefined);
 
   // Token exchange konstruksi web non-PKCE: parameter query,
   // body kosong, client lama + secret, Origin + cookie sesi,
@@ -286,7 +290,7 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(tokenUrl.origin, 'https://ciam.telkomsel.com');
   assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
   assert.equal(tokenReq.init.method, 'POST');
-  assert.equal(tokenReq.init.body, '');
+  assert.equal(tokenReq.init.body, undefined);
   assert.equal(tokenUrl.searchParams.get('grant_type'), 'authorization_code');
   assert.equal(tokenUrl.searchParams.get('client_id'), otpClientId);
   assert.ok(tokenUrl.searchParams.get('client_secret').length > 0);
@@ -297,16 +301,22 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(tokenReq.init.headers.Authorization, undefined);
   assert.equal(tokenReq.init.headers['Am-Clientid'], undefined);
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
-  assert.equal(tokenReq.init.headers['Content-Length'], '0');
+  assert.equal(tokenReq.init.headers['Content-Length'], undefined);
   assert.equal(tokenReq.init.headers.Origin, 'https://my.telkomsel.com');
-  assert.equal(tokenReq.init.headers.Cookie, 'amlbcookie=abc; iPlanetDirectoryPro=tok-9');
+  // Jar penuh: cookie authorize ikut, amlbcookie terbaru menang.
+  assert.equal(
+    tokenReq.init.headers.Cookie,
+    'amlbcookie=xyz; iPlanetDirectoryPro=tok-9; cookieAuthorize=baru',
+  );
+  // Urutan parameter persis qs web.
+  assert.match(
+    tokenReq.url,
+    /access_token\?grant_type=authorization_code&redirect_uri=[^&]+&client_id=[^&]+&client_secret=[^&]+&code=code-9&response_type=code$/,
+  );
   assert.equal(tokenReq.init.headers.Referer, authorizeReq.init.headers.Referer);
   assert.equal(tokenReq.init.headers['User-Agent'], authorizeReq.init.headers['User-Agent']);
   assert.equal(tokenReq.init.headers.Accept, authorizeReq.init.headers.Accept);
-  assert.equal(
-    tokenReq.init.headers['Accept-Language'],
-    authorizeReq.init.headers['Accept-Language'],
-  );
+  assert.equal(tokenReq.init.headers['Accept-Language'], undefined);
 
   const result = await provider.buyWithPulsa(session, 'offer-9');
   assert.equal(result.orderId, 'ORD9');
@@ -426,7 +436,7 @@ test('routing bot: Telkomsel ke modul tes, Smartfren alur lama, menu owner saja'
   assert.match(bot, /cmd === '\/telkomsel'/);
 });
 
-test('encodeOAuthParams seperti url.Values.Encode untuk secret berkarakter khusus', () => {
+test('encodeOAuthParams seperti qs.stringify web untuk secret berkarakter khusus', () => {
   const encoded = _internals.encodeOAuthParams({
     client_secret: 'contoh@rahasia+&=/~*',
     client_id: 'id contoh',
@@ -434,7 +444,7 @@ test('encodeOAuthParams seperti url.Values.Encode untuk secret berkarakter khusu
   });
   assert.equal(
     encoded,
-    'client_id=id+contoh&client_secret=contoh%40rahasia%2B%26%3D%2F~%2A&code=kode%2F9',
+    'client_secret=contoh%40rahasia%2B%26%3D%2F~%2A&client_id=id%20contoh&code=kode%2F9',
   );
   const parsed = new URLSearchParams(encoded);
   assert.equal(parsed.get('client_secret'), 'contoh@rahasia+&=/~*');
