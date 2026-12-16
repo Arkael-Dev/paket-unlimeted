@@ -454,6 +454,7 @@ function createTelkomselProvider(options = {}) {
     let callbackClientMatch = false;
     let callbackIssMatch = false;
     let callbackRedirectMatch = false;
+    let callbackIssActual = '-';
     try {
       const loc = new URL(authorize.location);
       locationPath = loc.pathname;
@@ -462,6 +463,14 @@ function createTelkomselProvider(options = {}) {
       const expectedIss = `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}`;
       const iss = loc.searchParams.get('iss') || '';
       callbackIssMatch = iss === expectedIss || iss === `${expectedIss}/`;
+      // Host+path iss aktual saja (tanpa query) supaya perbedaan
+      // issuer terbaca dari log tanpa membuka nilai sensitif.
+      try {
+        const issUrl = new URL(iss);
+        callbackIssActual = `${issUrl.host}${issUrl.pathname}`;
+      } catch {
+        callbackIssActual = iss ? 'bukan-url' : '-';
+      }
       callbackRedirectMatch = `${loc.origin}${loc.pathname}` === REDIRECT_URI;
     } catch { locationPath = ''; }
     const diag =
@@ -470,7 +479,7 @@ function createTelkomselProvider(options = {}) {
       `cookie sesi ${cookieValue(res.setCookies, 'iPlanetDirectoryPro') ? 'dari server' : 'dari tokenId'}, ` +
       `callback ${locationPath === '/web/callback' ? 'sesuai' : 'tidak sesuai'}, ` +
       `client callback ${callbackClientMatch ? 'cocok' : 'tidak cocok'}, ` +
-      `iss ${callbackIssMatch ? 'cocok' : 'tidak cocok'}, ` +
+      `iss ${callbackIssMatch ? 'cocok' : 'tidak cocok'} (aktual: ${callbackIssActual}), ` +
       `redirect ${callbackRedirectMatch ? 'persis' : 'tidak persis'}, ` +
       `query callback: ${locationKeys.join(',') || '-'}`;
 

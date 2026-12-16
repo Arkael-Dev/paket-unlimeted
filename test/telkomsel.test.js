@@ -364,7 +364,10 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /field server: code,message,detail/);
       assert.match(err.message, /authorize HTTP 302, code ada panjang 13/);
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
-      assert.match(err.message, /client callback cocok, iss cocok, redirect persis/);
+      assert.match(
+        err.message,
+        /client callback cocok, iss cocok \(aktual: ciam\.telkomsel\.com\/iam\/v1\/oauth2\/realms\/tsel\), redirect persis/,
+      );
       assert.match(err.message, /query callback: code,iss,client_id/);
       assert.equal(err.message.includes(otpClientId), false);
       assert.doesNotMatch(
