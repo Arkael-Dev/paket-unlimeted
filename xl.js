@@ -1,0 +1,477 @@
+'use strict';
+
+/**
+ * Modul tes XL/Axis khusus owner. Alur login OTP SMS myXL ditulis ulang
+ * dari referensi EnQuota (src/providers/xl.ts). Belum terbukti live;
+ * menu ini untuk tes manual owner: login, profil/saldo, kuota.
+ * Sesi terenkripsi per Telegram ID di data/xl-sessions.enc.
+ * Smartfren tidak disentuh.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const BASE_URL = 'https://api.myxl.xlaxiata.co.id';
+const CIAM_BASE = 'https://gede.ciam.xlaxiata.co.id/realms/xl-ciam';
+const XDATA_KEY = '5dccbf08920a5527b99e222789c34bb7';
+const AX_API_SIG_KEY = '18b4d589826af50241177961590e6693';
+const X_API_BASE_SECRET =
+  'mU1Y4n1vBjf3M7tMnRkFU08mVyUJHed8B5En3EAniu1mXLixeuASmBmKnkyzVziOye7rG5nIekMdthensbQMcOJ6SLnrkGyfXALD7mrBC6vuWv6G01pmD3XlU5rT7Tzx';
+const API_KEY = 'vT8tINqHaOxXbGE7eOWAhA==';
+const CIAM_CLIENT_ID = '9fc97ed1-6a30-48d5-9516-60c53ce3a135';
+const CIAM_CLIENT_SECRET = 'YDWmF4LJj9XIKwQnzy2e2lb0tJQb29o3';
+const AX_DEVICE_ID = '92fb44c0804233eb4d9e29f838223a14';
+const AX_FINGERPRINT =
+  'YmQLy9ZiLLBFAEVcI4Dnw9+NJWZcdGoQyewxMF/9hbfk/8GbKBgtZxqdiiam8+m2lK31E/zJQ7kjuPXpB3EE8naYL0Q8+0WLhFV1WAPl9Eg=';
+const APP_VERSION = '8.10.0';
+const API_UA = 'myXL / 8.9.1(1204); com.android.vending; (samsung; SM-N935F; SDK 33; Android 13)';
+const CIAM_UA = 'myXL / 8.6.0(1179); com.android.vending; (samsung; SM-N935F; SDK 33; Android 13)';
+
+function normalizePhone(input) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (digits.startsWith('62')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return { national: `0${digits}`, international: `62${digits}`, valid: /^8\d{8,12}$/.test(digits) };
+}
+
+function formatGmt7(date = new Date(), withoutColon = false, msDigits = 3) {
+  const gmt7 = new Date(date.getTime() + (7 * 60 + date.getTimezoneOffset()) * 60000);
+  const pad = (n, len = 2) => String(n).padStart(len, '0');
+  const ms = String(gmt7.getMilliseconds()).padStart(3, '0').substring(0, msDigits);
+  const tz = withoutColon ? '+0700' : '+07:00';
+  return `${gmt7.getFullYear()}-${pad(gmt7.getMonth() + 1)}-${pad(gmt7.getDate())}T${pad(gmt7.getHours())}:${pad(gmt7.getMinutes())}:${pad(gmt7.getSeconds())}.${ms}${tz}`;
+}
+
+function deriveIv(xtimeMs) {
+  return crypto.createHash('sha256').update(String(xtimeMs)).digest('hex').substring(0, 16);
+}
+
+function encryptXdata(plaintext, xtimeMs) {
+  const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(XDATA_KEY, 'utf8'), Buffer.from(deriveIv(xtimeMs), 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  return encrypted.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decryptXdata(xdata, xtimeMs) {
+  let b64 = String(xdata).replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4 !== 0) b64 += '=';
+  const decipher = crypto.createDecipheriv('aes-256-cbc', Buffer.from(XDATA_KEY, 'utf8'), Buffer.from(deriveIv(xtimeMs), 'utf8'));
+  return Buffer.concat([decipher.update(Buffer.from(b64, 'base64')), decipher.final()]).toString('utf8');
+}
+
+function makeXSignature(idToken, method, pathName, sigTimeSec) {
+  const keyStr = `${X_API_BASE_SECRET};${idToken};${method};${pathName};${sigTimeSec}`;
+  const msgStr = `${idToken};${sigTimeSec};`;
+  return crypto.createHmac('sha512', Buffer.from(keyStr, 'utf8')).update(Buffer.from(msgStr, 'utf8')).digest('hex');
+}
+
+function makeAxApiSignature(tsForSign, contact, code) {
+  const preimage = `${tsForSign}passwordSMS${contact}${code}openid`;
+  return crypto.createHmac('sha256', Buffer.from(AX_API_SIG_KEY, 'ascii')).update(Buffer.from(preimage, 'utf8')).digest('base64');
+}
+
+function ciamBasicAuth() {
+  return 'Basic ' + Buffer.from(`${CIAM_CLIENT_ID}:${CIAM_CLIENT_SECRET}`).toString('base64');
+}
+
+function ciamHeaders(extra = {}) {
+  return {
+    Authorization: ciamBasicAuth(),
+    'Ax-Device-Id': AX_DEVICE_ID,
+    'Ax-Fingerprint': AX_FINGERPRINT,
+    'Ax-Request-Device': 'samsung',
+    'Ax-Request-Device-Model': 'SM-N935F',
+    'Ax-Request-Id': crypto.randomUUID(),
+    'Ax-Substype': 'PREPAID',
+    'User-Agent': CIAM_UA,
+    ...extra,
+  };
+}
+
+async function requestOtp(phone) {
+  const norm = normalizePhone(phone);
+  if (!norm.valid) throw new Error('Nomor tidak valid.');
+  const url = `${CIAM_BASE}/auth/otp?contact=${norm.international}&contactType=SMS&alternateContact=false`;
+  const res = await fetch(url, {
+    headers: ciamHeaders({
+      'Ax-Request-At': formatGmt7(new Date(), false, 2),
+      'Content-Type': 'application/json',
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 200 && data.subscriber_id) {
+    return { phone: norm.national, msisdn: norm.international, subscriberId: data.subscriber_id };
+  }
+  console.error(`[xl] tahap=minta otp http=${res.status} body=${JSON.stringify(data).slice(0, 300)}`);
+  throw new Error(data.error_description || data.message || `Gagal mengirim OTP XL (HTTP ${res.status})`);
+}
+
+async function submitOtp(phone, code) {
+  const norm = normalizePhone(phone);
+  const otp = String(code || '').trim();
+  if (!norm.valid || otp.length !== 6) throw new Error('Nomor dan kode OTP 6 digit wajib diisi.');
+  const now = new Date();
+  const signature = makeAxApiSignature(formatGmt7(now, true, 3), norm.international, otp);
+  const res = await fetch(`${CIAM_BASE}/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers: ciamHeaders({
+      'Ax-Api-Signature': signature,
+      'Ax-Request-At': formatGmt7(new Date(now.getTime() - 5 * 60000), true, 3),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    }),
+    body: new URLSearchParams({
+      contactType: 'SMS',
+      code: otp,
+      grant_type: 'password',
+      contact: norm.international,
+      scope: 'openid',
+    }).toString(),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 200 && data.id_token) {
+    return {
+      phone: norm.national,
+      msisdn: norm.international,
+      idToken: data.id_token,
+      accessToken: data.access_token || '',
+      refreshToken: data.refresh_token || '',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  console.error(`[xl] tahap=validasi otp http=${res.status} body=${JSON.stringify(data).slice(0, 300)}`);
+  throw new Error(data.error_description || data.error || 'Validasi OTP gagal.');
+}
+
+async function refreshSession(session) {
+  if (!session.refreshToken) return null;
+  const res = await fetch(`${CIAM_BASE}/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers: ciamHeaders({
+      'Ax-Request-At': formatGmt7(new Date(), true, 3),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    }),
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: session.refreshToken }).toString(),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 200 && data.id_token) {
+    return {
+      ...session,
+      idToken: data.id_token,
+      accessToken: data.access_token || session.accessToken,
+      refreshToken: data.refresh_token || session.refreshToken,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  return null;
+}
+
+async function apiRequest(session, pathName, body = {}, sessions, userId) {
+  const xtimeMs = Date.now();
+  const sigTimeSec = Math.floor(xtimeMs / 1000);
+  const res = await fetch(`${BASE_URL}/${pathName}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'x-api-key': API_KEY,
+      authorization: `Bearer ${session.idToken}`,
+      'x-hv': 'v3',
+      'x-signature': makeXSignature(session.idToken, 'POST', pathName, sigTimeSec),
+      'x-signature-time': String(sigTimeSec),
+      'x-request-id': crypto.randomUUID(),
+      'x-request-at': formatGmt7(new Date(), false, 2),
+      'x-version-app': APP_VERSION,
+      'User-Agent': API_UA,
+    },
+    body: JSON.stringify({ xdata: encryptXdata(JSON.stringify(body), xtimeMs), xtime: xtimeMs }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const raw = await res.json().catch(() => null);
+  if (res.status === 401 && session.refreshToken && sessions && userId) {
+    const refreshed = await refreshSession(session);
+    if (refreshed) {
+      sessions.set(userId, refreshed);
+      return apiRequest(refreshed, pathName, body, null, null);
+    }
+  }
+  if (raw && raw.xdata && raw.xtime) {
+    try {
+      return JSON.parse(decryptXdata(raw.xdata, Number(raw.xtime)));
+    } catch {
+      return raw;
+    }
+  }
+  if (!res.ok) {
+    console.error(`[xl] tahap=api ${pathName} http=${res.status} body=${JSON.stringify(raw).slice(0, 300)}`);
+  }
+  return raw;
+}
+
+async function getProfile(session, sessions, userId) {
+  const [profRes, balRes] = await Promise.all([
+    apiRequest(session, 'api/v8/profile', {
+      access_token: session.accessToken,
+      app_version: APP_VERSION,
+      is_enterprise: false,
+      lang: 'en',
+    }, sessions, userId),
+    apiRequest(session, 'api/v8/packages/balance-and-credit', {
+      is_enterprise: false,
+      lang: 'en',
+      access_token: session.accessToken,
+    }, sessions, userId),
+  ]);
+  const prof = (profRes && profRes.data) || profRes || {};
+  const bal = (balRes && balRes.data) || balRes || {};
+  return {
+    name: prof.name || (prof.profile && prof.profile.name) || '',
+    balance: Number(bal.balance || bal.total_balance || 0),
+    activeUntil: bal.expired_date || bal.active_until || prof.active_until || '',
+    raw: { profRes, balRes },
+  };
+}
+
+async function getQuota(session, sessions, userId) {
+  const res = await apiRequest(session, 'api/v8/packages/quota-details', {
+    is_enterprise: false,
+    lang: 'en',
+    access_token: session.accessToken,
+  }, sessions, userId);
+  const data = (res && res.data) || res || {};
+  const quotas = data.quotas || data.packages || data.quota_details || [];
+  const items = (Array.isArray(quotas) ? quotas : []).map((q) => {
+    const rem = q.remaining_quota ?? q.remaining ?? q.quota_remaining;
+    const remaining = q.remaining_display
+      || (typeof rem === 'number' ? `${(rem / (1024 * 1024 * 1024)).toFixed(2)} GB` : String(rem || '0 MB'));
+    return {
+      name: q.name || q.group_name || q.quota_name || 'Kuota Internet XL',
+      remaining,
+      validUntil: q.expired_date || q.validity || '',
+    };
+  });
+  return { items, raw: res };
+}
+
+/* ---------------- sesi terenkripsi ---------------- */
+
+function createXlSessionsStore(options = {}) {
+  const file = options.file || path.join(__dirname, 'data', 'xl-sessions.enc');
+  const secret = options.secret || process.env.SESSION_SECRET;
+  function key() {
+    if (!secret) throw new Error('SESSION_SECRET belum diatur.');
+    return crypto.createHash('sha256').update(String(secret)).digest();
+  }
+  function loadAll() {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return {};
+      throw err;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key(), Buffer.from(parsed.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
+      const plaintext = Buffer.concat([decipher.update(Buffer.from(parsed.data, 'base64')), decipher.final()]);
+      const obj = JSON.parse(plaintext.toString('utf8'));
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch {
+      return {};
+    }
+  }
+  function saveAll(map) {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key(), iv);
+    const data = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(map), 'utf8')), cipher.final()]);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify({
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      data: data.toString('base64'),
+    }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+  return {
+    get(userId) {
+      return loadAll()[String(userId)] || null;
+    },
+    set(userId, session) {
+      const map = loadAll();
+      map[String(userId)] = session;
+      saveAll(map);
+    },
+    delete(userId) {
+      const map = loadAll();
+      delete map[String(userId)];
+      saveAll(map);
+    },
+  };
+}
+
+/* ---------------- handler bot (owner saja) ---------------- */
+
+function createXlHandler(deps) {
+  const { ownerId, sendMessage, answerCallback, sessions, formatRp } = deps;
+  const states = new Map();
+  const fmtRp = typeof formatRp === 'function'
+    ? formatRp
+    : (n) => `Rp${Number(n || 0).toLocaleString('id-ID')}`;
+
+  function isOwner(userId) {
+    return String(userId) === String(ownerId);
+  }
+  function stateFor(userId) {
+    if (!states.has(String(userId))) states.set(String(userId), {});
+    return states.get(String(userId));
+  }
+  function reset(userId) {
+    states.delete(String(userId));
+  }
+
+  async function showMenu(ctx) {
+    const session = sessions.get(ctx.userId);
+    const lines = ['XL/Axis (Tes)'];
+    if (session) {
+      lines.push(`Sudah login: ${session.phone}`);
+    } else {
+      lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
+    }
+    lines.push('', 'Modul tes khusus owner. Pembelian belum dibuka.');
+    const rows = [];
+    if (!session) rows.push([{ text: 'Login XL', callback_data: 'xl:login' }]);
+    if (session) {
+      rows.push([{ text: 'Profil & Pulsa', callback_data: 'xl:profile' }]);
+      rows.push([{ text: 'Kuota Saya', callback_data: 'xl:quota' }]);
+      rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
+    }
+    rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
+    await sendMessage(ctx.chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+  }
+
+  async function handleMessage(msg) {
+    if (!msg || !msg.from || !msg.chat) return false;
+    if (!isOwner(msg.from.id)) return false;
+    if (msg.chat.type && msg.chat.type !== 'private') return false;
+    const text = (msg.text || '').trim();
+    if (!text || text.startsWith('/')) return false;
+    const st = stateFor(msg.from.id);
+    const ctx = { chatId: msg.chat.id, userId: msg.from.id };
+    if (st.step === 'xl_await_number') {
+      const norm = normalizePhone(text);
+      if (!norm.valid) {
+        await sendMessage(ctx.chatId, 'Nomor tidak valid. Kirim nomor XL/Axis yang benar, atau ketik /batal.');
+        return true;
+      }
+      st.pendingPhone = norm.national;
+      st.step = null;
+      await sendMessage(ctx.chatId, `Mengirim OTP ke ${norm.national}...`);
+      try {
+        await requestOtp(norm.national);
+        st.step = 'xl_await_otp';
+        st.otpAttempts = 0;
+        await sendMessage(ctx.chatId, 'OTP terkirim lewat SMS. Kirim kode OTP 6 digit ke sini. Jangan kirim ke grup atau chat lain.');
+      } catch (err) {
+        await sendMessage(ctx.chatId, `Gagal kirim OTP: ${err.message}`);
+        await showMenu(ctx);
+      }
+      return true;
+    }
+    if (st.step === 'xl_await_otp') {
+      const code = text.replace(/\D/g, '');
+      if (code.length !== 6) {
+        await sendMessage(ctx.chatId, 'Kode OTP harus 6 digit. Kirim ulang, atau ketik /batal.');
+        return true;
+      }
+      try {
+        const session = await submitOtp(st.pendingPhone, code);
+        sessions.set(ctx.userId, session);
+        st.step = null;
+        st.pendingPhone = null;
+        await sendMessage(ctx.chatId, `Login XL berhasil: ${session.phone}`);
+        await showMenu(ctx);
+      } catch (err) {
+        st.otpAttempts = (st.otpAttempts || 0) + 1;
+        if (st.otpAttempts >= 3) {
+          st.step = null;
+          await sendMessage(ctx.chatId, `Login gagal: ${err.message}\nCoba lagi dari menu Login XL untuk OTP baru.`);
+          await showMenu(ctx);
+        } else {
+          await sendMessage(ctx.chatId, `Login gagal: ${err.message}\nKirim OTP yang benar, atau ketik /batal.`);
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  async function handleCallback(cb) {
+    if (!cb || !cb.from) return false;
+    const data = cb.data || '';
+    if (!data.startsWith('xl:')) return false;
+    const ctx = { chatId: cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id, userId: cb.from.id };
+    if (typeof answerCallback === 'function') await answerCallback(cb.id).catch(() => {});
+    if (!isOwner(cb.from.id)) {
+      await sendMessage(ctx.chatId, 'Modul XL ini khusus owner.');
+      return true;
+    }
+    const st = stateFor(cb.from.id);
+    if (data === 'xl:menu') {
+      await showMenu(ctx);
+    } else if (data === 'xl:login') {
+      st.step = 'xl_await_number';
+      await sendMessage(ctx.chatId, 'Kirim nomor XL/Axis kamu (contoh: 087731992088). Ketik /batal untuk membatalkan.');
+    } else if (data === 'xl:profile') {
+      const session = sessions.get(ctx.userId);
+      if (!session) {
+        await showMenu(ctx);
+        return true;
+      }
+      try {
+        const profile = await getProfile(session, sessions, ctx.userId);
+        const lines = [`Nomor: ${session.phone}`];
+        if (profile.name) lines.push(`Nama: ${profile.name}`);
+        lines.push(`Pulsa: ${fmtRp(profile.balance)}`);
+        if (profile.activeUntil) lines.push(`Masa aktif: ${profile.activeUntil}`);
+        await sendMessage(ctx.chatId, lines.join('\n'));
+      } catch (err) {
+        await sendMessage(ctx.chatId, `Gagal ambil profil: ${err.message}`);
+      }
+      await showMenu(ctx);
+    } else if (data === 'xl:quota') {
+      const session = sessions.get(ctx.userId);
+      if (!session) {
+        await showMenu(ctx);
+        return true;
+      }
+      try {
+        const quota = await getQuota(session, sessions, ctx.userId);
+        const lines = quota.items.length
+          ? quota.items.map((i) => `${i.name}: ${i.remaining}${i.validUntil ? ` (s/d ${i.validUntil})` : ''}`)
+          : ['Tidak ada kuota aktif terbaca.'];
+        await sendMessage(ctx.chatId, lines.join('\n'));
+      } catch (err) {
+        await sendMessage(ctx.chatId, `Gagal ambil kuota: ${err.message}`);
+      }
+      await showMenu(ctx);
+    } else if (data === 'xl:logout') {
+      sessions.delete(ctx.userId);
+      reset(ctx.userId);
+      await sendMessage(ctx.chatId, 'Sudah keluar login XL. Sesi dihapus.');
+      await showMenu(ctx);
+    }
+    return true;
+  }
+
+  return { showMenu, handleMessage, handleCallback, reset, isOwner };
+}
+
+module.exports = {
+  createXlHandler,
+  createXlSessionsStore,
+  _internals: { normalizePhone, formatGmt7, encryptXdata, decryptXdata, makeAxApiSignature },
+};

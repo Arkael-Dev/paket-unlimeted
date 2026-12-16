@@ -33,6 +33,7 @@ const { createOrdersStore } = require('./orders');
 const { createAdminFeeHandler, INSTRUCTIONS: ADMIN_FEE_INSTRUCTIONS } = require('./adminfee');
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 const { detectOperator } = require('./operator');
+const { createXlHandler, createXlSessionsStore } = require('./xl');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
@@ -282,6 +283,16 @@ const buyer = createBuyerHandler({
   formatRp: sf.formatRp,
 });
 
+/* Modul tes XL/Axis khusus owner (xl.js): login OTP, profil, kuota.
+ * Smartfren tidak disentuh. */
+const xl = createXlHandler({
+  ownerId: OWNER_ID,
+  sendMessage,
+  answerCallback,
+  sessions: createXlSessionsStore({ secret: SESSION_SECRET }),
+  formatRp: sf.formatRp,
+});
+
 /* ---------------- state & sesi ---------------- */
 
 const states = new Map();
@@ -430,6 +441,11 @@ async function showMenu(ctx, prefix, options = {}) {
     }
     keyboard.inline_keyboard.push([
       { text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' },
+    ]);
+  }
+  if (isOwnerCtx(ctx)) {
+    keyboard.inline_keyboard.push([
+      { text: 'XL/Axis (Tes)', callback_data: 'xl:menu' },
     ]);
   }
   const extra = { reply_markup: keyboard };
@@ -1634,16 +1650,20 @@ async function handleMessage(msg) {
   }
   const text = (msg.text || '').trim();
   const st = stateFor(ctx.userId);
+  if (isOwnerCtx(ctx) && (await xl.handleMessage(msg))) return;
   if (text.startsWith('/')) {
     const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if (cmd === '/start') {
       st.step = null;
+      xl.reset(ctx.userId);
       await showMenu(ctx, null, { welcome: true });
     } else if (cmd === '/menu') {
       st.step = null;
+      xl.reset(ctx.userId);
       await showMenu(ctx);
     } else if (cmd === '/batal') {
       st.step = null;
+      xl.reset(ctx.userId);
       st.pkg = null;
       st.search = null;
       await showMenu(ctx, 'Dibatalkan.');
@@ -1658,6 +1678,10 @@ async function handleMessage(msg) {
       await handleRiwayat(ctx);
     } else if (cmd === '/tembak') {
       await handleTembak(ctx);
+    } else if (cmd === '/xl') {
+      st.step = null;
+      if (isOwnerCtx(ctx)) await xl.showMenu(ctx);
+      else await showMenu(ctx, 'Modul XL ini khusus owner.');
     } else if (cmd === '/login') {
       await startLogin(ctx);
     } else if (cmd === '/logout' || cmd === '/keluar') {
@@ -1708,6 +1732,17 @@ async function handleCallback(cb) {
   if (data.startsWith('fee:')) {
     // Tombol Setujui/Tolak biaya admin; handler menolak non-owner.
     await adminFee.handleDecisionCallback(cb);
+    return;
+  }
+  if (data.startsWith('xl:')) {
+    try {
+      await xl.handleCallback(cb);
+    } catch (err) {
+      const chatId = cb.message && cb.message.chat ? cb.message.chat.id : cb.from.id;
+      await sendMessage(chatId, `Gagal: ${err.message}`, {
+        reply_markup: backToMenuKeyboard(),
+      }).catch(() => {});
+    }
     return;
   }
   if (data.startsWith('buy1:')) {
