@@ -293,10 +293,20 @@ const buyer = createBuyerHandler({
 /* Modul tes Telkomsel khusus owner (telkomsel.js). Sesi terenkripsi
  * terpisah per Telegram ID + operator; alur Smartfren tidak disentuh.
  * Pengguna biasa tidak bisa membuka modul ini. */
+async function downloadFileText(fileId) {
+  const info = await tg('getFile', { file_id: fileId });
+  const filePath = info && info.result && info.result.file_path;
+  if (!filePath) throw new Error('file tidak ditemukan');
+  const res = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`);
+  if (!res.ok) throw new Error(`download file gagal HTTP ${res.status}`);
+  return res.text();
+}
+
 const telkomsel = createTelkomselHandler({
   ownerId: OWNER_ID,
   sendMessage,
   answerCallback,
+  downloadFileText,
   provider: createTelkomselProvider(),
   sessions: createTelkomselSessionsStore({ secret: SESSION_SECRET }),
   formatRp: sf.formatRp,

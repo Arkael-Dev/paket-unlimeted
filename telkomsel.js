@@ -959,7 +959,7 @@ function createTelkomselSessionsStore(options = {}) {
 /* ---------------- handler bot (khusus owner) ---------------- */
 
 function createTelkomselHandler(deps) {
-  const { ownerId, sendMessage, answerCallback, provider, sessions } = deps;
+  const { ownerId, sendMessage, answerCallback, provider, sessions, downloadFileText } = deps;
   const formatRp =
     deps.formatRp ||
     ((value) =>
@@ -1189,8 +1189,9 @@ function createTelkomselHandler(deps) {
     "const d=v=>{try{return JSON.parse(CryptoJS.AES.decrypt(v,k,{mode:CryptoJS.mode.ECB,iv:k}).toString(CryptoJS.enc.Utf8))}catch(x){return ''}};" +
     "const t=JSON.stringify({accessToken:d(localStorage.getItem(e('accessToken')))," +
     "idToken:d(localStorage.getItem(e(e('tokenId')))),refreshToken:d(localStorage.getItem(e('refreshToken')))});" +
-    "navigator.clipboard.writeText(t).then(()=>alert('Sesi tersalin. Tempel ke bot Paket.')).catch(()=>prompt('Salin lalu tempel ke bot:',t))};" +
-    "document.head.appendChild(s)})()";
+    "const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}));" +
+    "a.download='sesi-telkomsel.json';document.body.appendChild(a);a.click();" +
+    "alert('File sesi-telkomsel.json terdownload. Kirim file itu ke bot Paket sebagai dokumen.')};document.head.appendChild(s)})()";
 
   async function startImport(ctx) {
     const st = stateFor(ctx.userId);
@@ -1203,7 +1204,7 @@ function createTelkomselHandler(deps) {
         '',
         '1. Login di www.telkomsel.com sampai masuk halaman akun SIMPATI kamu.',
         '2. Masih di halaman akun itu, ketuk menu titik tiga Kiwi, ketuk Developer tools, ketuk tab Console, tempel kode di pesan berikutnya apa adanya, lalu Enter. Jangan tempel ke kolom alamat.',
-        '3. Salin hasil yang muncul, tempel ke chat pribadi bot ini saja. Jangan kirim ke grup atau chat lain.',
+        '3. File sesi-telkomsel.json terdownload. Kirim file itu ke chat pribadi bot ini sebagai dokumen. Jangan kirim ke grup atau chat lain.',
         '',
         'Kirim dulu nomor Telkomsel yang login di web itu (contoh: 081234567890), atau ketik /batal.',
       ].join('\n'),
@@ -1548,10 +1549,30 @@ function createTelkomselHandler(deps) {
     if (!msg || !msg.from || !msg.chat) return false;
     if (!isOwner(msg.from.id)) return false;
     if (msg.chat.type && msg.chat.type !== 'private') return false;
-    const text = (msg.text || '').trim();
-    if (!text || text.startsWith('/')) return false;
     const st = stateFor(msg.from.id);
     const ctx = { chatId: msg.chat.id, userId: msg.from.id };
+    // File sesi hasil download bookmarklet: kirim sebagai dokumen,
+    // isinya dibaca bot langsung, tidak lewat tempel teks yang kepotong.
+    if (
+      msg.document &&
+      (st.step === 'ts_await_import_number' || st.step === 'ts_await_import_paste') &&
+      typeof downloadFileText === 'function'
+    ) {
+      let fileText = '';
+      try {
+        fileText = await downloadFileText(msg.document.file_id);
+      } catch {
+        fileText = '';
+      }
+      if (!fileText) {
+        await sendMessage(ctx.chatId, 'File sesi tidak terbaca. Kirim ulang file sesi-telkomsel.json sebagai dokumen.');
+        return true;
+      }
+      await handleImportPaste(ctx, fileText);
+      return true;
+    }
+    const text = (msg.text || '').trim();
+    if (!text || text.startsWith('/')) return false;
     if (st.step === 'ts_await_number') {
       await handleNumberInput(ctx, text);
       return true;
