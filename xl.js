@@ -283,7 +283,7 @@ async function getQuota(session, sessions, userId) {
       const rem = Number(b.remaining || 0);
       const total = Number(b.total || 0);
       const fmt = (n) => n >= 1024 * 1024 * 1024 ? `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB` : n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(0)} MB` : `${n} B`;
-      items.push({ name: b.name || q.name || 'Kuota XL', remaining: total ? `${fmt(rem)} / ${fmt(total)}` : fmt(rem), validUntil: q.expired_date || '' });
+      items.push({ name: `${q.name || q.group_name || 'Paket XL'} - ${b.name || 'Kuota'}`, remaining: total ? `${fmt(rem)} / ${fmt(total)}` : fmt(rem), validUntil: q.expired_date || '' });
     }
   }
   return { items, raw: res };
