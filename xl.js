@@ -311,7 +311,7 @@ async function searchPackages(session, keyword, sessions, userId) {
     text_search: keyword && keyword.trim() ? keyword.trim() : 'Internet',
     lang: 'en',
   }, sessions, userId);
-  console.error(`[xl] detail res=${JSON.stringify(res).slice(0, 600)}`);
+  console.error(`[xl] search res=${JSON.stringify(res).slice(0, 600)}`);
   const data = (res && res.data) || {};
   const list = [...(data.results || []), ...(data.results_price_only || [])];
   const packages = [];
@@ -346,7 +346,7 @@ async function packageDetail(session, packageId, sessions, userId) {
     package_family_code: '',
     package_variant_code: '',
   }, sessions, userId);
-  console.error(`[xl] detail res=${JSON.stringify(res).slice(0, 600)}`);
+  console.error(`[xl] packageDetail res=${JSON.stringify(res).slice(0, 600)}`);
   const data = (res && res.data) || {};
   const opt = data.package_option || {};
   const fam = data.package_family || {};
@@ -794,14 +794,13 @@ function createXlHandler(deps) {
       const session = sessions.get(ctx.userId);
       if (!session || !pkg) { await sendMessage(ctx.chatId, 'Sesi/paket tidak ditemukan.'); await showMenu(ctx); return true; }
       try {
-        const detail = await getPackageDetail(session, pkg.id, sessions, ctx.userId);
+        const detail = await packageDetail(session, pkg.id, sessions, ctx.userId);
         if (!detail.tokenConfirmation) throw new Error('Detail paket belum memberi token konfirmasi.');
         const res = await settleBalance(session, detail, sessions, ctx.userId, method);
         console.error(`[xl] settle ${method} res=${JSON.stringify(res).slice(0, 600)}`);
         const qr = res && res.data && (res.data.qr_code || res.data.qr_string || res.data.qris_url || res.data.deeplink_url || res.data.payment_url);
         await sendMessage(ctx.chatId, res && res.status === 'SUCCESS' ? `Pembelian ${method} dibuat.${qr ? ` Bayar di: ${qr}` : ''}` : `Pembelian gagal: ${(res && res.message) || 'tidak diketahui'}`);
       } catch (err) { await sendMessage(ctx.chatId, `Pembelian gagal: ${err.message}`); }
-      await showMenu(ctx);
       await showMenu(ctx);
     } else if (data.startsWith('xl:hotpkg:')) {
       const session = sessions.get(ctx.userId);
