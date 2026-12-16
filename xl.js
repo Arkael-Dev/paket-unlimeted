@@ -389,7 +389,7 @@ async function postEncrypted(session, pathName, payload, xSignatureOverride = nu
     method: 'POST',
     headers: buildHeaders(session.idToken, xtimeMs, signature),
     body: JSON.stringify({ xdata: encryptXdata(plain, xtimeMs), xtime: xtimeMs }),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(15000),
   });
   const raw = await res.json().catch(() => null);
   if (raw && raw.xdata && raw.xtime) {
@@ -1875,7 +1875,10 @@ function createXlHandler(deps) {
       }
       return true;
     }
-    if (typeof answerCallback === 'function') await answerCallback(cb.id).catch(() => {});
+    if (typeof answerCallback === 'function') {
+      const loading = /detail|storepkg|seg:|red:|hotpkg|pkg:|fam:/.test(data) ? 'Membuka, tunggu sebentar...' : undefined;
+      await answerCallback(cb.id, loading).catch(() => {});
+    }
     const st = stateFor(ctx.userId);
     const session = requireSession(ctx);
 
