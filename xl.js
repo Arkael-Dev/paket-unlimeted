@@ -151,6 +151,7 @@ async function refreshSession(session) {
     method: 'POST',
     headers: ciamHeaders({
       'Ax-Request-At': formatGmt7(new Date(), true, 3),
+      'Ax-Subscriber-Id': session.subscriberId || '',
       'Content-Type': 'application/x-www-form-urlencoded',
     }),
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: session.refreshToken }).toString(),
@@ -166,6 +167,7 @@ async function refreshSession(session) {
       updatedAt: new Date().toISOString(),
     };
   }
+  console.error(`[xl] refresh gagal http=${res.status} body=${JSON.stringify(data).slice(0, 300)}`);
   return null;
 }
 
