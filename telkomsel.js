@@ -455,7 +455,6 @@ function createTelkomselProvider(options = {}) {
     let callbackIssMatch = false;
     let callbackRedirectMatch = false;
     let callbackIssActual = '-';
-    let callbackIssPath = '';
     try {
       const loc = new URL(authorize.location);
       locationPath = loc.pathname;
@@ -469,7 +468,6 @@ function createTelkomselProvider(options = {}) {
       try {
         const issUrl = new URL(iss);
         callbackIssActual = `${issUrl.host}${issUrl.pathname}`;
-        callbackIssPath = issUrl.pathname.replace(/\/+$/, '');
       } catch {
         callbackIssActual = iss ? 'bukan-url' : '-';
       }
@@ -495,22 +493,19 @@ function createTelkomselProvider(options = {}) {
       redirect_uri: REDIRECT_URI,
     });
     const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
-    // Hipotesis dari iss aktual live (am/am/oauth2/tsel/mytelkomsel/web):
-    // issuer ForgeRock menaruh endpoint token di bawah path issuer,
-    // bukan di /iam/v1/oauth2/realms/tsel. Turunkan dari path iss
-    // callback pada host CIAM yang sama; tanpa iss yang valid,
-    // kembali ke endpoint lama.
-    const tokenPath =
-      callbackIssPath && callbackIssPath.startsWith('/am/oauth2/')
-        ? `${callbackIssPath}/access_token`
-        : `/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`;
+    // Endpoint turunan iss /am/oauth2/... ditolak WAF HTTP 432
+    // Request Rejected pada tes live, jadi token kembali ke
+    // endpoint lama. Request token membawa Cookie sesi yang sama
+    // seperti authorize (amlbcookie + iPlanetDirectoryPro), plus
+    // Origin/Referer/User-Agent dari browserHeaders.
     const token = await rawRequest(
-      `${CIAM_BASE}${tokenPath}`,
+      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
         headers: browserHeaders({
           Authorization: `Basic ${basicAuth}`,
           'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: sessionCookie,
         }),
         body: tokenParams.toString(),
       },

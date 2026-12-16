@@ -281,7 +281,7 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.origin, 'https://ciam.telkomsel.com');
-  assert.equal(tokenUrl.pathname, '/am/oauth2/tsel/mytelkomsel/web/access_token');
+  assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
   assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
   assert.match(tokenReq.init.headers.Authorization, /^Basic [A-Za-z0-9+/]+={0,2}$/);
@@ -294,6 +294,13 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   assert.equal(tokenReq.init.headers['Content-Type'], 'application/x-www-form-urlencoded');
   assert.equal(tokenReq.init.headers['Content-Length'], undefined);
   assert.equal(tokenReq.init.headers.Priority, 'u=1, i');
+  assert.equal(
+    tokenReq.init.headers.Cookie,
+    'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
+  );
+  assert.ok(tokenReq.init.headers.Origin);
+  assert.ok(tokenReq.init.headers.Referer);
+  assert.ok(tokenReq.init.headers['User-Agent']);
   assert.ok(tokenReq.init.body.length > 0);
   const tokenBody = new URLSearchParams(tokenReq.init.body);
   assert.equal(tokenBody.get('grant_type'), 'authorization_code');
