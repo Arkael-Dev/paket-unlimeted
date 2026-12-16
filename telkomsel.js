@@ -1182,7 +1182,7 @@ function createTelkomselHandler(deps) {
   // web). Bookmarklet memuat CryptoJS lalu mendekripsi di browser owner
   // sendiri; bot hanya menerima hasil tempelannya di chat pribadi.
   const IMPORT_BOOKMARKLET =
-    "javascript:(()=>{const s=document.createElement('script');" +
+    "(()=>{const s=document.createElement('script');" +
     "s.src='https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js';" +
     "s.onload=()=>{const k=CryptoJS.enc.Utf8.parse('test');" +
     "const e=n=>CryptoJS.AES.encrypt(JSON.stringify(n),k,{mode:CryptoJS.mode.ECB,iv:k}).toString();" +
@@ -1201,7 +1201,7 @@ function createTelkomselHandler(deps) {
         'Impor Sesi Web Telkomsel (khusus owner)',
         '',
         '1. Login di www.telkomsel.com sampai masuk halaman akun SIMPATI kamu.',
-        '2. Masih di halaman akun itu, tempel kode di pesan berikutnya ke kolom alamat browser. Kalau kata javascript: hilang waktu ditempel, ketik ulang kata itu di paling depan, lalu Enter.',
+        '2. Masih di halaman akun itu, ketuk menu titik tiga Kiwi, ketuk Developer tools, ketuk tab Console, tempel kode di pesan berikutnya apa adanya, lalu Enter. Jangan tempel ke kolom alamat.',
         '3. Salin hasil yang muncul, tempel ke chat pribadi bot ini saja. Jangan kirim ke grup atau chat lain.',
         '',
         'Kirim dulu nomor Telkomsel yang login di web itu (contoh: 081234567890), atau ketik /batal.',
