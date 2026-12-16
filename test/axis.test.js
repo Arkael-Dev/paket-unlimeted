@@ -64,3 +64,21 @@ test('Axis: store kosong tampilkan alternatif, bukan Gagal; XL tetap error lama'
   assert.match(src, /operator === 'axis'\) packages = await search\('Internet'\)/);
   assert.match(src, /\[xl\] store operator=/);
 });
+
+test('Axis login: menu tanpa katalog XL, XL tetap lengkap', async () => {
+  const sessions = { get: () => ({ phone: '083100000000' }), set() {}, delete() {} };
+  async function menu(operator) {
+    const sent = [];
+    const h = createXlHandler({ operator, sendMessage: async (c, text, extra) => sent.push({ text, extra }), answerCallback: async () => {}, sessions });
+    await h.handleCallback({ id: '1', data: operator + ':menu', from: { id: 7 }, message: { chat: { id: 7, type: 'private' } } });
+    return sent[0];
+  }
+  const axis = await menu('axis');
+  assert.match(axis.text, /Katalog paket Axis belum tersedia/);
+  const ab = axis.extra.reply_markup.inline_keyboard.flat().map((b) => b.text);
+  assert.ok(ab.includes('Profil & Pulsa'));
+  assert.ok(!ab.some((t) => /Promo|Paket di Toko|Daftar Family|Tukar Bonus|Paket HOT|Paket Tersimpan/.test(t)));
+  const xl = await menu('xl');
+  const xb = xl.extra.reply_markup.inline_keyboard.flat().map((b) => b.text);
+  assert.ok(xb.includes('Paket di Toko') && xb.includes('Paket HOT'));
+});

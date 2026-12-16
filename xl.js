@@ -1086,7 +1086,7 @@ function createXlHandler(deps) {
     // Axis hanya di bot dan masih tahap percobaan; label ini hanya
     // untuk Axis, menu XL tidak berubah.
     if (operator === 'axis') {
-      lines.push('Menu Axis ini masih tahap percobaan, fitur dan paketnya bisa berubah atau belum stabil.');
+      lines.push('Menu Axis ini masih tahap percobaan. Katalog paket Axis belum tersedia di bot: paket Axis ada di backend AXISnet, beda dari katalog XL, jadi Promo, Paket di Toko, Daftar Family, Tukar Bonus, dan Paket HOT XL tidak ditampilkan untuk Axis.');
     }
     if (session) lines.push(`Sudah login: ${session.phone}`);
     else lines.push('Belum login. Tekan Login XL, OTP dikirim lewat SMS.');
@@ -1096,15 +1096,20 @@ function createXlHandler(deps) {
     } else {
       rows.push([{ text: 'Profil & Pulsa', callback_data: 'xl:profile' }]);
       rows.push([{ text: 'Paket Saya', callback_data: 'xl:quota' }]);
-      rows.push([{ text: 'Promo', callback_data: 'xl:segments' }]);
-      rows.push([{ text: 'Daftar Family', callback_data: 'xl:family' }]);
-      rows.push([{ text: 'Paket di Toko', callback_data: 'xl:store' }]);
-      rows.push([{ text: 'Tukar Bonus', callback_data: 'xl:redeemables' }]);
-      rows.push([{ text: 'Paket HOT', callback_data: 'xl:hot' }]);
+      // Katalog Axis beda backend (AXISnet); menu katalog XL hanya
+      // untuk XL. Axis cukup login/profil/paket saya sampai jalur
+      // AXISnet terbukti.
+      if (operator !== 'axis') {
+        rows.push([{ text: 'Promo', callback_data: 'xl:segments' }]);
+        rows.push([{ text: 'Daftar Family', callback_data: 'xl:family' }]);
+        rows.push([{ text: 'Paket di Toko', callback_data: 'xl:store' }]);
+        rows.push([{ text: 'Tukar Bonus', callback_data: 'xl:redeemables' }]);
+        rows.push([{ text: 'Paket HOT', callback_data: 'xl:hot' }]);
+      }
       rows.push([{ text: 'Notifikasi', callback_data: 'xl:notif' }]);
       rows.push([{ text: 'Poin & Tier', callback_data: 'xl:tier' }]);
       rows.push([{ text: 'Riwayat Transaksi', callback_data: 'xl:history' }]);
-      rows.push([{ text: 'Paket Tersimpan', callback_data: 'xl:bookmark' }]);
+      if (operator !== 'axis') rows.push([{ text: 'Paket Tersimpan', callback_data: 'xl:bookmark' }]);
       rows.push([{ text: 'Keluar Login XL', callback_data: 'xl:logout' }]);
     }
     rows.push([{ text: 'Menu Utama', callback_data: 'menu' }]);
@@ -1998,6 +2003,8 @@ function createXlHandler(deps) {
             [{ text: 'Batal', callback_data: 'xl:quota' }],
           ]);
         }
+      } else if (operator === 'axis' && /^xl:(segments|seg:|family|fam:|store|storepkg|redeemables|red:|hot|hotpkg|bookmark|pkg:|detail)/.test(data)) {
+        await send(ctx, 'Katalog paket Axis belum tersedia di bot. Paket Axis ada di backend AXISnet, beda dari katalog XL, jadi menu katalog XL tidak dibuka untuk Axis. Yang bisa sekarang: Profil & Pulsa dan Paket Saya.', [menuRow()]);
       } else if (data === 'xl:segments') {
         await showSegments(ctx);
       } else if (data.startsWith('xl:seg:')) {
