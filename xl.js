@@ -1958,18 +1958,17 @@ function createXlHandler(deps) {
         await showStore(ctx, Number(data.slice('xl:storepage:'.length)) || 0);
       } else if (data.startsWith('xl:storepkg:')) {
         const pkg = (st.storeItems || [])[Number(data.slice('xl:storepkg:'.length))];
-        if (pkg) {
-          console.error(`[xl] toko item keys=${Object.keys(pkg).join(',')} title=${pkg.title || pkg.package_name || pkg.name || ''} price=${pkg.discounted_price ?? pkg.price ?? ''}`);
-        }
-        const storeOptionCode = pkg && (pkg.package_option_code || pkg.option_code || pkg.code || '');
-        if (!pkg || !storeOptionCode) {
-          await send(ctx, 'Paket ini tidak membawa kode paket dari server, jadi detailnya tidak bisa dibuka. Coba paket lain atau lewat Daftar Family.', [menuRow()]);
+        if (!pkg) {
+          await showStore(ctx, st.storePage || 0);
+        } else if (pkg.action_type === 'PDP' && pkg.action_param) {
+          await showDetail(ctx, pkg.action_param, { isEnterprise: false });
+        } else if (pkg.action_type === 'PLP' && pkg.action_param) {
+          await showFamilyPackages(ctx, pkg.action_param, null);
+        } else if (pkg.package_option_code) {
+          await showDetail(ctx, pkg.package_option_code, { isEnterprise: false });
         } else {
-          await showDetail(ctx, storeOptionCode, {
-            isEnterprise: false,
-            familyCode: pkg.package_family_code || pkg.family_code || '',
-            variantCode: pkg.package_variant_code || pkg.variant_code || '',
-          });
+          console.error(`[xl] toko item tanpa aksi dikenal type=${pkg.action_type || ''} title=${pkg.title || ''}`);
+          await send(ctx, 'Paket ini tidak bisa dibuka dari bot. Coba lewat Daftar Family.', [menuRow()]);
         }
       } else if (data === 'xl:redeemables') {
         await showRedeemables(ctx);
