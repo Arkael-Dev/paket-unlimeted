@@ -149,7 +149,7 @@ function createOrdersStore(options = {}) {
     return orders;
   }
 
-  function create({ mdn, sku, fee }) {
+  function create({ mdn, sku, fee, kind, operator, name, price, markup, total }) {
     const orders = load();
     const createdMs = now();
     const order = {
@@ -157,6 +157,12 @@ function createOrdersStore(options = {}) {
       mdn: String(mdn || ''),
       sku: String(sku || ''),
       fee: Number(fee) || 0,
+      kind: kind || 'adminfee',
+      operator: operator || 'smartfren',
+      name: name || '',
+      price: Number(price) || 0,
+      markup: Number(markup) || 0,
+      total: Number(total) || Number(fee) || 0,
       status: 'pending_proof',
       createdAt: new Date(createdMs).toISOString(),
       expiresAt: new Date(createdMs + ttlMs).toISOString(),

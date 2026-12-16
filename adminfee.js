@@ -41,7 +41,12 @@ function createAdminFeeHandler(deps) {
     formatRp,
   } = deps;
 
+  function isDigital(order) { return order && order.kind === 'digital'; }
   function proofCaption(order, from) {
+    if (isDigital(order)) {
+      const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
+      return ['Bukti bayar digital admin ' + (order.operator === 'xl' ? 'XL' : 'Smartfren'), '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Harga paket: ${formatRp(order.price)}`, `Total dibayar: ${formatRp(order.total)}`, `Pengirim: ${username} (ID ${from ? from.id : '-'})`, '', 'Periksa bukti, lalu setujui atau tolak. Sesudah disetujui admin membelikan paketnya.'].join('\n');
+    }
     const username = from && from.username ? '@' + from.username : (from && from.first_name) || 'Pengguna';
     return [
       'Bukti biaya admin paket khusus admin',
@@ -57,6 +62,9 @@ function createAdminFeeHandler(deps) {
   }
 
   function decisionCaption(order, approved) {
+    if (isDigital(order)) {
+      return ['Bukti bayar digital admin', '', `Kode order: ${order.id}`, `Nomor: ${order.mdn}`, `Paket: ${order.name || order.sku}`, `Total: ${formatRp(order.total)}`, '', approved ? 'Keputusan: DISETUJUI. Belikan paketnya ke nomor pembeli.' : 'Keputusan: DITOLAK.'].join('\n');
+    }
     return [
       'Bukti biaya admin paket khusus admin',
       '',
@@ -108,6 +116,10 @@ function createAdminFeeHandler(deps) {
         chatId,
         `Bukti untuk kode order ${order.id} sudah diterima dan sedang menunggu persetujuan admin. Tidak perlu kirim ulang.`,
       );
+      return;
+    }
+    if (order.status === 'approved' && isDigital(order)) {
+      await sendMessage(chatId, `Kode order ${order.id} sudah disetujui admin. Paket sedang dibelikan admin ke nomor kamu, tunggu konfirmasinya.`);
       return;
     }
     if (order.status === 'approved') {
@@ -215,10 +227,14 @@ function createAdminFeeHandler(deps) {
       await editCaption(chatId, messageId, decisionCaption(updated, approved)).catch(() => {});
     }
     if (updated.telegramChatId) {
-      const text = approved
+      const text = isDigital(updated)
+        ? (approved
+          ? `Pembayaran digital untuk kode order ${updated.id} disetujui. Admin membelikan paket ${updated.name || updated.sku} ke nomor kamu. Tunggu konfirmasi paket aktif.`
+          : `Pembayaran digital untuk kode order ${updated.id} ditolak admin. Periksa bukti pembayaranmu dan buat order baru bila perlu.`)
+        : approved
         ? `Pembayaran biaya admin untuk kode order ${updated.id} disetujui. Tekan tombol Aktifkan Paket (Potong Pulsa) di bawah untuk mengaktifkan paket langsung dari bot ini, atau kembali ke web Arkael Paket (arkaelpaket.us.ci), buka detail paketnya, lalu tekan Bayar Potong Pulsa. Persetujuan ini hanya sekali pakai; sesudah paket aktif, membeli lagi harus bayar biaya admin lagi.`
         : `Pembayaran biaya admin untuk kode order ${updated.id} ditolak admin. Periksa bukti pembayaranmu. Bila merasa sudah bayar dengan benar, buat order baru di web Arkael Paket dan kirim bukti yang jelas.`;
-      const extra = approved
+      const extra = approved && !isDigital(updated)
         ? {
             reply_markup: {
               inline_keyboard: [

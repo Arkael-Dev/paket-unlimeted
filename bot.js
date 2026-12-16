@@ -34,6 +34,8 @@ const { createAdminFeeHandler, INSTRUCTIONS: ADMIN_FEE_INSTRUCTIONS } = require(
 const { createBuyerHandler, createBuyerSessionsStore } = require('./buyer');
 const { detectOperator } = require('./operator');
 const { createXlHandler, createXlSessionsStore } = require('./xl');
+const { createDigitalOrder, digitalCaption, digitalTotal, QRIS_ADMIN_URL } = require('./digitalpay');
+const { aiConfig, askAi, pendingDigitalOrders, pendingSummaryText } = require('./arkaelai');
 
 const PAGE_SIZE = 8; // paket per halaman saat browsing katalog
 const WELCOME_IMAGE_PATH = path.join(__dirname, 'assets', 'welcome.jpg');
@@ -283,6 +285,18 @@ const buyer = createBuyerHandler({
   formatRp: sf.formatRp,
 });
 
+
+async function sendDigitalOrder(ctx, info) {
+  const order = createDigitalOrder(orders, info);
+  const caption = digitalCaption(order, sf.formatRp);
+  try {
+    await tg('sendPhoto', { chat_id: ctx.chatId, photo: QRIS_ADMIN_URL, caption: truncate(caption, 1000) });
+  } catch {
+    await sendMessage(ctx.chatId, caption + '\n\nGambar QRIS admin gagal dimuat, buka web Arkael Paket untuk melihat QRIS adminnya.');
+  }
+  return order;
+}
+
 /* Modul XL (xl.js) mengikuti alur fork Ah-Si-Ata, khusus owner
  * untuk tes. Pengguna lain tidak bisa memakai XL.
  * Smartfren tidak disentuh. */
@@ -293,6 +307,7 @@ const xl = createXlHandler({
   answerCallback,
   sessions: createXlSessionsStore({ secret: SESSION_SECRET }),
   formatRp: sf.formatRp,
+  onDigitalBuy: (ctx, info) => sendDigitalOrder(ctx, { operator: 'xl', ...info }),
 });
 
 /* ---------------- state & sesi ---------------- */
@@ -410,6 +425,8 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
       [{ text: 'Keluar Login Smartfren', callback_data: 'logout' }],
     );
   }
+  rows.push([{ text: 'Tanya AI', callback_data: 'ai:tanya' }]);
+  if (isOwner) rows.push([{ text: 'Pantau AI', callback_data: 'ai:pantau' }]);
   rows.push([{ text: 'Bantuan', callback_data: 'bantuan' }]);
   if (isOwner) {
     rows.push([{ text: 'Pengguna Bot', callback_data: 'dev:users' }]);
@@ -514,6 +531,31 @@ async function handleLogout(ctx) {
   );
 }
 
+
+async function handleAiTanya(ctx) {
+  if (!aiConfig(env).enabled) {
+    await sendMessage(ctx.chatId, 'Tanya AI belum diaktifkan admin. Pakai menu Bantuan dulu, atau chat admin.', { reply_markup: backToMenuKeyboard() });
+    return;
+  }
+  stateFor(ctx.userId).step = 'await_ai';
+  await sendMessage(ctx.chatId, 'Tulis pertanyaanmu soal paket Smartfren atau XL. Contoh: paket murah XL gimana cara belinya? Ketik /batal untuk batal.', { reply_markup: backToMenuKeyboard() });
+}
+async function handleAiPantau(ctx) {
+  if (!isOwnerCtx(ctx)) { await showMenu(ctx); return; }
+  const list = pendingDigitalOrders(orders);
+  const summary = pendingSummaryText(list, sf.formatRp);
+  if (!aiConfig(env).enabled) {
+    await sendMessage(ctx.chatId, summary + '\n\nPantau AI belum diaktifkan (env Arkael AI kosong), ringkasan di atas dari data order langsung.', { reply_markup: backToMenuKeyboard() });
+    return;
+  }
+  try {
+    const answer = await askAi(env, 'Ringkas order digital menunggu ini untuk admin, sebut yang bukti sudah masuk dan harus diputuskan. Jangan menyetujui apa pun.', summary);
+    await sendMessage(ctx.chatId, summary + '\n\nRingkasan AI:\n' + answer, { reply_markup: backToMenuKeyboard() });
+  } catch {
+    await sendMessage(ctx.chatId, summary + '\n\nAI gagal merespons, ringkasan data order di atas tetap berlaku.', { reply_markup: backToMenuKeyboard() });
+  }
+}
+
 async function handleBantuan(ctx) {
   const chatId = ctx.chatId;
   await sendMessage(
@@ -540,6 +582,7 @@ async function handleBantuan(ctx) {
       '/xl - menu XL: login OTP, profil dan pulsa, Paket di Toko, Promo, Daftar Family, Tukar Bonus, Paket HOT, Paket Saya, riwayat, dan notifikasi; bayar pulsa / QRIS / e-wallet',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
       '/logout - keluar login Smartfren, hapus sesi nomor terhubung (keluar XL dari Menu XL)',
+      '/ai - Tanya AI soal paket Smartfren dan XL',
       '/batal - batalkan proses yang sedang jalan',
       '',
       'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren atau XL miliknya sendiri: login OTP dulu sesuai operator, sesi tiap pengguna terpisah. Paket khusus admin Smartfren tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
@@ -1050,7 +1093,7 @@ async function showPackageDetail(ctx, sess, pkg, note) {
   const qrisBlocked = isAdminOnlyCode(pkg.code);
   lines.push('', `Pulsa kamu: ${sf.formatRp(account.balance)}`);
   if (!pulsaMode) {
-    lines.push('Paket ini tidak bisa dibayar potong pulsa. Pakai QRIS saja.');
+    lines.push('Paket ini tidak bisa dibayar potong pulsa. Pakai Bayar Digital Admin.');
   } else if (enough) {
     lines.push(`Pulsa setelah beli: ${sf.formatRp(account.balance - pkg.price)}`);
   } else if (qrisBlocked) {
@@ -1059,7 +1102,7 @@ async function showPackageDetail(ctx, sess, pkg, note) {
     );
   } else {
     lines.push(
-      `Pulsa tidak cukup untuk potong pulsa (kurang ${sf.formatRp(pkg.price - account.balance)}). Pakai QRIS saja.`,
+      `Pulsa tidak cukup untuk potong pulsa (kurang ${sf.formatRp(pkg.price - account.balance)}). Pakai Bayar Digital Admin.`,
     );
   }
   if (qrisBlocked) {
@@ -1093,7 +1136,7 @@ async function showPackageDetail(ctx, sess, pkg, note) {
   } else {
     rows.push([{ text: 'Potong Pulsa (pulsa tidak cukup)', callback_data: 'pulsa_kurang' }]);
   }
-  if (!qrisBlocked) rows.push([{ text: 'Bayar QRIS', callback_data: 'buy_qris' }]);
+  if (!qrisBlocked) rows.push([{ text: `Bayar Digital Admin ${sf.formatRp(digitalTotal(pkg.price))}`, callback_data: 'buy_digital' }]);
   // Deeplink mySF khusus owner: user biasa bisa bypass biaya admin lewat tautan ini.
   if (isOwnerCtx(ctx) && isUnlimitedPackage(pkg)) {
     rows.push([{ text: 'Buka di mySF', url: mysfDeeplink(pkg) }]);
@@ -1714,10 +1757,24 @@ async function handleMessage(msg) {
       await sendMessage(chatId, ADMIN_FEE_INSTRUCTIONS, {
         reply_markup: backToMenuKeyboard(),
       });
+    } else if (cmd === '/ai') {
+      await handleAiTanya(ctx);
+    } else if (cmd === '/pantau') {
+      await handleAiPantau(ctx);
     } else if (cmd === '/bantuan' || cmd === '/help') {
       await handleBantuan(ctx);
     } else {
       await showMenu(ctx, 'Perintah tidak dikenal.');
+    }
+    return;
+  }
+  if (st.step === 'await_ai') {
+    st.step = null;
+    try {
+      const answer = await askAi(env, text);
+      await sendMessage(chatId, answer || 'Tanya AI belum diaktifkan admin.', { reply_markup: backToMenuKeyboard() });
+    } catch {
+      await sendMessage(chatId, 'AI gagal merespons. Coba lagi nanti atau pakai menu Bantuan.', { reply_markup: backToMenuKeyboard() });
     }
     return;
   }
@@ -1847,6 +1904,10 @@ async function handleCallback(cb) {
       const users = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
       const list = Object.values(users);
       await sendMessage(chatId, list.length ? list.map((u, i) => `${i + 1}. ${u.id} @${u.username || '-'} ${u.name || ''}`).join('\n') : 'Belum ada pengguna tercatat.', { reply_markup: backToMenuKeyboard() });
+    } else if (data === 'ai:tanya') {
+      await handleAiTanya(ctx);
+    } else if (data === 'ai:pantau') {
+      await handleAiPantau(ctx);
     } else if (data === 'bantuan') {
       await handleBantuan(ctx);
     } else if (data === 't:noop') {
@@ -1881,6 +1942,11 @@ async function handleCallback(cb) {
       await handleBuyPulsaConfirm(ctx);
     } else if (data === 'confirm_pulsa') {
       await handleConfirmPulsa(ctx);
+    } else if (data === 'buy_digital') {
+      const sess = await ensureSession(ctx);
+      if (sess && st.pkg && !adminGateBlocked(ctx, st.pkg)) {
+        await sendDigitalOrder(ctx, { operator: 'smartfren', mdn: sess.mdn, sku: st.pkg.code, name: st.pkg.name, price: st.pkg.price });
+      }
     } else if (data === 'buy_qris') {
       await handleBuyQris(ctx);
     } else if (data === 'batal') {

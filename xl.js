@@ -1002,7 +1002,7 @@ function createXlSessionsStore(options = {}) {
 /* ---------------- handler bot (semua pengguna, login chat pribadi) ---------------- */
 
 function createXlHandler(deps) {
-  const { ownerId, sendMessage, sendPhoto, answerCallback, sessions, formatRp } = deps;
+  const { ownerId, sendMessage, sendPhoto, answerCallback, sessions, formatRp, onDigitalBuy } = deps;
   const states = new Map();
   const fmtRp = typeof formatRp === 'function'
     ? formatRp
@@ -1151,6 +1151,7 @@ function createXlHandler(deps) {
         [{ text: 'Beli Pulsa', callback_data: 'xl:buy:BALANCE' }],
         [{ text: 'Beli E-Wallet', callback_data: 'xl:buy:EWALLET' }],
         [{ text: 'Beli QRIS', callback_data: 'xl:buy:QRIS' }],
+        [{ text: `Beli Digital Admin ${fmtRp(price + 1500)}`, callback_data: 'xl:buy:DIGITAL' }],
       ];
       if (paymentFor === 'REDEEM_VOUCHER') {
         rows.push([{ text: 'Ambil Bonus (Bounty)', callback_data: 'xl:bounty' }]);
@@ -1558,6 +1559,7 @@ function createXlHandler(deps) {
         [{ text: 'Beli Pulsa', callback_data: 'xl:buy:BALANCE' }],
         [{ text: 'Beli E-Wallet', callback_data: 'xl:buy:EWALLET' }],
         [{ text: 'Beli QRIS', callback_data: 'xl:buy:QRIS' }],
+        [{ text: 'Beli Digital Admin', callback_data: 'xl:buy:DIGITAL' }],
         menuRow(),
       ];
       await send(ctx, lines.join('\n'), rows);
@@ -2037,6 +2039,18 @@ function createXlHandler(deps) {
             const last = i + 3500 >= tnc.length;
             await send(ctx, tnc.slice(i, i + 3500), last ? [menuRow()] : undefined);
           }
+        }
+      } else if (data === 'xl:buy:DIGITAL') {
+        const buy = st.buyContext;
+        const session = requireSession(ctx);
+        if (!buy || !session || typeof onDigitalBuy !== 'function') { await showMenu(ctx); }
+        else {
+          await onDigitalBuy(ctx, {
+            mdn: session.phone || session.msisdn || '',
+            sku: buy.items.map((i) => i.item_code).join('+'),
+            name: buy.name,
+            price: resolveAmount(buy.items, buy.overwriteAmount, buy.amountIdx),
+          });
         }
       } else if (data === 'xl:buy:BALANCE' || data === 'xl:buy:QRIS') {
         await confirmBuy(ctx, data.slice('xl:buy:'.length));
