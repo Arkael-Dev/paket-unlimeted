@@ -660,7 +660,11 @@ function createXlHandler(deps) {
           const items = (res && res.data && (res.data.results_price_only || [])) || [];
           const fams = [...new Set(items.map((i) => i.family_name).filter(Boolean))];
           console.error(`[xl] family dari store jumlah=${fams.length}`);
-          await sendMessage(ctx.chatId, fams.length ? fams.map((f, i) => `${i + 1}. ${f}`).join('\n') : 'Family List kosong dari server.');
+          st.familyItems = items;
+          st.families = fams;
+          const rows = fams.slice(0, 15).map((f, i) => [{ text: `${i + 1}. ${f}`, callback_data: `xl:fam:${i}` }]);
+          rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
+          await sendMessage(ctx.chatId, fams.length ? fams.map((f, i) => `${i + 1}. ${f}`).join('\n') : 'Family List kosong dari server.', { reply_markup: { inline_keyboard: rows } });
         } else if (data === 'xl:hot') {
           const hot = JSON.parse(fs.readFileSync(path.join(__dirname, 'xl-hot.json'), 'utf8'));
           const items = [...(hot.hot || []), ...(hot.bundles || [])];
@@ -706,6 +710,14 @@ function createXlHandler(deps) {
         await sendMessage(ctx.chatId, `Gagal ambil detail paket: ${err.message}`);
         await showMenu(ctx);
       }
+    } else if (data.startsWith('xl:fam:')) {
+      const fam = st.families && st.families[Number(data.slice('xl:fam:'.length))];
+      const items = (st.familyItems || []).filter((i) => i.family_name === fam);
+      if (!fam || !items.length) { await sendMessage(ctx.chatId, 'Family tidak ketemu. Buka Family List lagi.'); await showMenu(ctx); return true; }
+      st.catalog = items.map((i) => ({ id: String(i.action_param || ''), name: i.title || 'Paket XL', price: Number(i.discounted_price || i.price || 0), quota: '', validity: i.validity || '' }));
+      const rows = st.catalog.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
+      rows.push([{ text: 'Family List', callback_data: 'xl:family' }]);
+      await sendMessage(ctx.chatId, `${fam}\nTekan paket untuk detail.`, { reply_markup: { inline_keyboard: rows } });
     } else if (data.startsWith('xl:savebm:')) {
       const pkg = st.catalog && st.catalog[Number(data.slice('xl:savebm:'.length))];
       if (!pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.'); await showMenu(ctx); return true; }
