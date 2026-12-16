@@ -1211,6 +1211,12 @@ function createTelkomselHandler(deps) {
   }
 
   async function handleImportNumber(ctx, text) {
+    // Owner menempel sesi sebelum nomor: terima langsung, nomor
+    // diambil dari klaim idToken atau diminta sesudahnya.
+    if (String(text).trim().startsWith('{')) {
+      await handleImportPaste(ctx, text);
+      return;
+    }
     const detected = detectOperator(text);
     if (!detected || detected.operator !== 'telkomsel') {
       await sendMessage(
@@ -1234,6 +1240,15 @@ function createTelkomselHandler(deps) {
     try {
       result = await provider.importWebSession(text, st.pendingPhone);
     } catch (err) {
+      if (err.code === 'IMPORT_NEED_PHONE') {
+        st.pendingImportPaste = text;
+        st.step = 'ts_await_import_number_after_paste';
+        await sendMessage(
+          ctx.chatId,
+          'Sesi terbaca. Sekarang kirim nomor Telkomsel yang login di web itu, atau ketik /batal.',
+        );
+        return;
+      }
       await sendMessage(
         ctx.chatId,
         `Impor sesi gagal: ${err.message}\nSesi tidak disimpan. Hapus pesan tempelan tadi dari chat ini, lalu coba lagi dari menu Impor Sesi Web.`,
@@ -1546,6 +1561,19 @@ function createTelkomselHandler(deps) {
     }
     if (st.step === 'ts_await_import_number') {
       await handleImportNumber(ctx, text);
+      return true;
+    }
+    if (st.step === 'ts_await_import_number_after_paste') {
+      const detected = detectOperator(text);
+      if (!detected || detected.operator !== 'telkomsel') {
+        await sendMessage(ctx.chatId, 'Nomor itu tidak terdeteksi Telkomsel. Kirim nomor Telkomsel-nya, atau ketik /batal.');
+        return true;
+      }
+      st.pendingPhone = detected.phone;
+      const paste = st.pendingImportPaste;
+      st.pendingImportPaste = null;
+      st.step = 'ts_await_import_paste';
+      await handleImportPaste(ctx, paste);
       return true;
     }
     if (st.step === 'ts_await_import_paste') {
