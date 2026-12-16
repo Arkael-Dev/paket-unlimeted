@@ -401,7 +401,7 @@ function mainMenuKeyboard(loggedIn = false) {
     ],
     [{ text: 'Riwayat Transaksi', callback_data: 'riwayat' }],
     [
-      { text: 'Login / Ganti Nomor', callback_data: 'login' },
+      { text: 'Login Smartfren', callback_data: 'login' },
       { text: 'Bantuan', callback_data: 'bantuan' },
     ],
   ];
@@ -419,11 +419,11 @@ async function showMenu(ctx, prefix, options = {}) {
   const saved = loadSaved(ctx);
   const lines = [];
   if (prefix) lines.push(prefix, '');
-  lines.push('Bot Tembak Paket Smartfren');
+  lines.push('Bot Tembak Paket All Operator');
   lines.push(
     saved && saved.mdn
       ? `Nomor terhubung: ${saved.mdn}`
-      : 'Belum login. Tekan Login / Ganti Nomor untuk menghubungkan nomor Smartfren.',
+      : 'Pilih operator: Smartfren atau XL.',
   );
   lines.push('', 'Pilih menu di bawah ini:');
   const text = lines.join('\n');
@@ -443,11 +443,9 @@ async function showMenu(ctx, prefix, options = {}) {
       { text: 'Kirim Bukti Biaya Admin', callback_data: 'bukti' },
     ]);
   }
-  if (isOwnerCtx(ctx)) {
-    keyboard.inline_keyboard.push([
-      { text: 'XL', callback_data: 'xl:menu' },
-    ]);
-  }
+  keyboard.inline_keyboard.push([
+    { text: 'Login XL', callback_data: 'xl:menu' },
+  ]);
   const extra = { reply_markup: keyboard };
   if (options.welcome) {
     try {
@@ -517,7 +515,7 @@ async function handleBantuan(ctx) {
   await sendMessage(
     chatId,
     [
-      'Bantuan Bot Tembak Paket Smartfren',
+      'Bantuan Bot Tembak Paket All Operator',
       '',
       '/menu - menu utama',
       '/cek - cek pulsa, masa aktif, dan paket aktif',
