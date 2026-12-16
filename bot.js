@@ -395,10 +395,8 @@ async function ensureSession(ctx) {
 
 function mainMenuKeyboard(loggedIn = false, isOwner = false) {
   const rows = [
-    [
-      { text: 'Login Smartfren', callback_data: 'login' },
-    ],
-    [{ text: 'Bantuan', callback_data: 'bantuan' }],
+    [{ text: 'Login Smartfren', callback_data: 'login' }],
+    [{ text: 'Menu XL', callback_data: 'xl:menu' }],
   ];
   if (loggedIn) {
     rows.push(
@@ -412,7 +410,7 @@ function mainMenuKeyboard(loggedIn = false, isOwner = false) {
       [{ text: 'Keluar Login Smartfren', callback_data: 'logout' }],
     );
   }
-  rows.push([{ text: 'XL', callback_data: 'xl:menu' }]);
+  rows.push([{ text: 'Bantuan', callback_data: 'bantuan' }]);
   if (isOwner) {
     rows.push([{ text: 'Pengguna Bot', callback_data: 'dev:users' }]);
   }
@@ -534,16 +532,17 @@ async function handleBantuan(ctx) {
       '',
       'Perintah:',
       '/menu - menu utama',
-      '/cek - cek pulsa, masa aktif, dan paket aktif',
-      '/poin - saldo SmartPoin dan katalog hadiah',
-      '/klaim - klaim poin harian',
-      '/riwayat - riwayat transaksi',
-      '/tembak - pilih paket dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU / tempel link checkout, lalu bayar potong pulsa / QRIS',
+      '/cek - cek pulsa, masa aktif, dan paket aktif Smartfren',
+      '/poin - saldo SmartPoin dan katalog hadiah Smartfren',
+      '/klaim - klaim poin harian Smartfren',
+      '/riwayat - riwayat transaksi Smartfren',
+      '/tembak - tembak paket Smartfren dari katalog lengkap (Hot SKU, kategori, cari paket), rekomendasi live, atau ketik kode SKU / tempel link checkout, lalu bayar potong pulsa / QRIS',
+      '/xl - menu XL: login OTP, profil dan pulsa, Paket di Toko, Promo, Daftar Family, Tukar Bonus, Paket HOT, Paket Saya, riwayat, dan notifikasi; bayar pulsa / QRIS / e-wallet',
       '/login - login atau ganti nomor Smartfren (OTP lewat SMS)',
-      '/logout - keluar login, hapus sesi nomor terhubung',
+      '/logout - keluar login Smartfren, hapus sesi nomor terhubung (keluar XL dari Menu XL)',
       '/batal - batalkan proses yang sedang jalan',
       '',
-      'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren-nya sendiri: login OTP dulu, sesi tiap pengguna terpisah. Paket khusus admin tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
+      'Semua pengguna bisa memakai menu bot ini dengan nomor Smartfren atau XL miliknya sendiri: login OTP dulu sesuai operator, sesi tiap pengguna terpisah. Paket khusus admin Smartfren tidak bisa langsung dibeli dari menu; buat order di web Arkael Paket, bayar biaya admin, lalu kirim screenshot bukti + kode order ke bot ini (tombol Kirim Bukti Biaya Admin). Sesudah admin menyetujui, tombol aktivasi potong pulsa muncul di bot ini (persetujuan sekali pakai). Pembelian potong pulsa selalu minta konfirmasi dulu sebelum pulsa dipotong.',
     ].join('\n'),
     { reply_markup: backToMenuKeyboard() },
   );
