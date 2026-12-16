@@ -26,6 +26,8 @@ const { detectOperator, normalizePhone } = require('./operator');
 
 const CIAM_BASE = 'https://ciam.telkomsel.com';
 const CIAM_REALM = 'tsel';
+const OAUTH_ISSUER_PATH = '/am/am/oauth2/tsel/mytelkomsel/web';
+const TOKEN_ENDPOINT_PATH = `${OAUTH_ISSUER_PATH}/access_token`;
 const LOGIN_ORIGIN = 'https://my.telkomsel.com';
 const API_BASE = 'https://tdw.telkomsel.com';
 const REDIRECT_URI = 'https://my.telkomsel.com/web/callback';
@@ -460,7 +462,7 @@ function createTelkomselProvider(options = {}) {
       locationPath = loc.pathname;
       locationKeys = [...loc.searchParams.keys()].filter((k) => /^[A-Za-z_]+$/.test(k));
       callbackClientMatch = loc.searchParams.get('client_id') === CLIENT_ID;
-      const expectedIss = `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}`;
+      const expectedIss = `${CIAM_BASE}${OAUTH_ISSUER_PATH}`;
       const iss = loc.searchParams.get('iss') || '';
       callbackIssMatch = iss === expectedIss || iss === `${expectedIss}/`;
       // Host+path iss aktual saja (tanpa query) supaya perbedaan
@@ -493,14 +495,20 @@ function createTelkomselProvider(options = {}) {
       redirect_uri: REDIRECT_URI,
     });
     const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
-    // Endpoint turunan iss /am/oauth2/... ditolak WAF HTTP 432
-    // Request Rejected pada tes live, jadi token kembali ke
-    // endpoint lama. Header token disamakan persis dengan
-    // authorize yang sukses 302 (User-Agent, Accept,
-    // Accept-Language, Referer, Cookie sesi, tanpa Origin),
-    // hanya ditambah Authorization Basic dan Content-Type.
+    if (!callbackIssMatch) {
+      throw stageError(
+        'authorize',
+        authorize.status,
+        'Issuer OAuth callback tidak dikenal.',
+        [otp, pending.authId, res.json.tokenId, code, pending.phone],
+        'OTP_CONSUMED',
+        diag,
+      );
+    }
+    // Endpoint token berada di bawah issuer callback MyTelkomsel.
+    // Header token disamakan dengan authorize (tanpa Origin).
     const token = await rawRequest(
-      `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
+      `${CIAM_BASE}${TOKEN_ENDPOINT_PATH}`,
       {
         method: 'POST',
         headers: {

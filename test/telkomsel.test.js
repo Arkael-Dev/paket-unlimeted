@@ -208,7 +208,8 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
       json: null,
       location:
         'https://my.telkomsel.com/web/callback?code=code-9&iss=' +
-        encodeURIComponent('https://am/am/oauth2/tsel/mytelkomsel/web'),
+        encodeURIComponent('https://ciam.telkomsel.com/am/am/oauth2/tsel/mytelkomsel/web') +
+        '&client_id=' + encodeURIComponent('e7126474617aa39eb9e484233c9b0649'),
     },
     { status: 200, json: { access_token: 'access-9', id_token: 'id-9' } },
     { status: 200, json: { status: '00000', data: { orderid: 'ORD9', iseligible: 'true' } } },
@@ -281,7 +282,7 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
   const tokenReq = requests[3];
   const tokenUrl = new URL(tokenReq.url);
   assert.equal(tokenUrl.origin, 'https://ciam.telkomsel.com');
-  assert.equal(tokenUrl.pathname, '/iam/v1/oauth2/realms/tsel/access_token');
+  assert.equal(tokenUrl.pathname, '/am/am/oauth2/tsel/mytelkomsel/web/access_token');
   assert.equal(tokenUrl.search, '');
   assert.equal(tokenReq.init.method, 'POST');
   assert.match(tokenReq.init.headers.Authorization, /^Basic [A-Za-z0-9+/]+={0,2}$/);
@@ -336,7 +337,11 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
   const responses = [
     { status: 200, json: { authId: 'auth-secret-9' }, cookies: ['amlbcookie=abc; Path=/'] },
     { status: 200, json: { tokenId: 'token-secret-9' }, cookies: [] },
-    { status: 302, json: null, location: 'https://my.telkomsel.com/web/callback?code=code-secret-9' },
+    {
+      status: 302,
+      json: null,
+      location: 'https://my.telkomsel.com/web/callback?code=code-secret-9',
+    },
     {
       status: 400,
       json: {
@@ -360,7 +365,7 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       }
       const next = responses.shift();
       const location = next.location
-        ? `${next.location}&iss=${encodeURIComponent('https://ciam.telkomsel.com/iam/v1/oauth2/realms/tsel')}` +
+        ? `${next.location}&iss=${encodeURIComponent('https://ciam.telkomsel.com/am/am/oauth2/tsel/mytelkomsel/web')}` +
           `&client_id=${encodeURIComponent(otpClientId)}`
         : '';
       return {
@@ -387,7 +392,7 @@ test('provider: error token menampilkan tahap dan detail server yang dibersihkan
       assert.match(err.message, /cookie amlb ada, cookie sesi dari tokenId, callback sesuai/);
       assert.match(
         err.message,
-        /client callback cocok, iss cocok \(aktual: ciam\.telkomsel\.com\/iam\/v1\/oauth2\/realms\/tsel\), redirect persis/,
+        /client callback cocok, iss cocok \(aktual: ciam\.telkomsel\.com\/am\/am\/oauth2\/tsel\/mytelkomsel\/web\), redirect persis/,
       );
       assert.match(err.message, /query callback: code,iss,client_id/);
       assert.equal(err.message.includes(otpClientId), false);
