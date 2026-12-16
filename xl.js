@@ -272,7 +272,6 @@ async function getQuota(session, sessions, userId) {
   const res = await apiRequest(session, 'api/v8/packages/quota-details', {
     is_enterprise: false,
     lang: 'en',
-    family_member_id: '',
   }, sessions, userId);
   console.error(`[xl] quota res=${JSON.stringify(res).slice(0, 600)}`);
   const quotas = (res && res.data && res.data.quotas) || [];
