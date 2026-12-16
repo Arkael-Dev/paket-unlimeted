@@ -707,7 +707,10 @@ function createXlHandler(deps) {
         } else if (data === 'xl:hot') {
           const hot = JSON.parse(fs.readFileSync(path.join(__dirname, 'xl-hot.json'), 'utf8'));
           const items = [...(hot.hot || []), ...(hot.bundles || [])];
-          await sendMessage(ctx.chatId, items.length ? items.map((h, i) => `${i + 1}. ${h.family_name || h.name || 'HOT'} - ${h.option_name || h.detail || ''}`).join('\n') : 'Paket HOT kosong.');
+          st.hotItems = items;
+          const rows = items.slice(0, 15).map((h, i) => [{ text: `${i + 1}. ${(h.family_name || h.name || 'HOT').slice(0, 40)}`, callback_data: `xl:hotpkg:${i}` }]);
+          rows.push([{ text: 'Menu XL', callback_data: 'xl:menu' }]);
+          await sendMessage(ctx.chatId, items.length ? items.map((h, i) => `${i + 1}. ${h.family_name || h.name || 'HOT'} - ${h.option_name || h.detail || ''}`).join('\n') : 'Paket HOT kosong.', { reply_markup: { inline_keyboard: rows } });
         } else {
           const file = path.join(__dirname, 'data', `xl-bookmark-${ctx.userId}.json`);
           const items = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
@@ -785,6 +788,22 @@ function createXlHandler(deps) {
     } else if (data.startsWith('xl:buyqris:') || data.startsWith('xl:buyewallet:') || data.startsWith('xl:buyredeem:')) {
       await sendMessage(ctx.chatId, 'Jalur ini dibuka dari detail paket. Settlement QRIS/e-wallet/tukar poin mengikuti fork, tes potong pulsa dulu sampai payment-methods terbukti.');
       await showMenu(ctx);
+    } else if (data.startsWith('xl:hotpkg:')) {
+      const session = sessions.get(ctx.userId);
+      const h = st.hotItems && st.hotItems[Number(data.slice('xl:hotpkg:'.length))];
+      if (!session || !h) { await sendMessage(ctx.chatId, 'Paket HOT tidak ketemu. Buka Paket HOT lagi.'); await showMenu(ctx); return true; }
+      try {
+        const famCode = h.family_code || (h.items && h.items[0] && h.items[0].family_code) || '';
+        const res = await apiRequest(session, 'api/v8/xl-stores/options/list', { is_show_tagging_tab: true, is_dedicated_event: true, is_transaction_routine: false, migration_type: 'NONE', package_family_code: famCode, is_autobuy: false, is_enterprise: false, is_pdlp: true, referral_code: '', is_migration: false, lang: 'en' }, sessions, ctx.userId);
+        console.error(`[xl] hot family res=${JSON.stringify(res).slice(0, 400)}`);
+        const variants = (res && res.data && res.data.package_variants) || [];
+        const opts = variants.flatMap((v) => (v.package_options || []).map((o) => ({ id: o.package_option_code, name: `${v.name} - ${o.name}`, price: Number(o.price || 0), quota: '', validity: '' })));
+        if (!opts.length) { await sendMessage(ctx.chatId, 'Detail HOT kosong dari server.'); await showMenu(ctx); return true; }
+        st.catalog = opts;
+        const rows = opts.slice(0, 15).map((pkg, i) => [{ text: `${i + 1}. ${pkg.name.slice(0, 40)} - ${fmtRp(pkg.price)}`, callback_data: `xl:pkg:${i}` }]);
+        rows.push([{ text: 'Paket HOT', callback_data: 'xl:hot' }]);
+        await sendMessage(ctx.chatId, `${h.family_name || h.name}\nTekan paket untuk detail dan beli.`, { reply_markup: { inline_keyboard: rows } });
+      } catch (err) { await sendMessage(ctx.chatId, `Gagal: ${err.message}`); await showMenu(ctx); }
     } else if (data.startsWith('xl:savebm:')) {
       const pkg = st.catalog && st.catalog[Number(data.slice('xl:savebm:'.length))];
       if (!pkg) { await sendMessage(ctx.chatId, 'Paket tidak ketemu. Buka katalog lagi.'); await showMenu(ctx); return true; }
