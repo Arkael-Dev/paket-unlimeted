@@ -295,7 +295,7 @@ const buyer = createBuyerHandler({
  * Pengguna biasa tidak bisa membuka modul ini. */
 async function downloadFileText(fileId) {
   const info = await tg('getFile', { file_id: fileId });
-  const filePath = info && info.result && info.result.file_path;
+  const filePath = info && info.file_path;
   if (!filePath) throw new Error('file tidak ditemukan');
   const res = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`);
   if (!res.ok) throw new Error(`download file gagal HTTP ${res.status}`);

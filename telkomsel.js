@@ -1561,7 +1561,8 @@ function createTelkomselHandler(deps) {
       let fileText = '';
       try {
         fileText = await downloadFileText(msg.document.file_id);
-      } catch {
+      } catch (err) {
+        console.error(`[telkomsel] download file sesi gagal: ${err.message}`);
         fileText = '';
       }
       if (!fileText) {
