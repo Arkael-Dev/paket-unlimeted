@@ -298,7 +298,14 @@ test('provider: alur OTP dan beli SELF potong pulsa', async () => {
     tokenReq.init.headers.Cookie,
     'amlbcookie=abc; iPlanetDirectoryPro=tok-9',
   );
-  assert.ok(tokenReq.init.headers.Origin);
+  assert.equal(tokenReq.init.headers.Origin, undefined);
+  assert.equal(tokenReq.init.headers.Referer, authorizeReq.init.headers.Referer);
+  assert.equal(tokenReq.init.headers['User-Agent'], authorizeReq.init.headers['User-Agent']);
+  assert.equal(tokenReq.init.headers.Accept, authorizeReq.init.headers.Accept);
+  assert.equal(
+    tokenReq.init.headers['Accept-Language'],
+    authorizeReq.init.headers['Accept-Language'],
+  );
   assert.ok(tokenReq.init.headers.Referer);
   assert.ok(tokenReq.init.headers['User-Agent']);
   assert.ok(tokenReq.init.body.length > 0);

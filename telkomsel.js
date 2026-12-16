@@ -495,18 +495,19 @@ function createTelkomselProvider(options = {}) {
     const basicAuth = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
     // Endpoint turunan iss /am/oauth2/... ditolak WAF HTTP 432
     // Request Rejected pada tes live, jadi token kembali ke
-    // endpoint lama. Request token membawa Cookie sesi yang sama
-    // seperti authorize (amlbcookie + iPlanetDirectoryPro), plus
-    // Origin/Referer/User-Agent dari browserHeaders.
+    // endpoint lama. Header token disamakan persis dengan
+    // authorize yang sukses 302 (User-Agent, Accept,
+    // Accept-Language, Referer, Cookie sesi, tanpa Origin),
+    // hanya ditambah Authorization Basic dan Content-Type.
     const token = await rawRequest(
       `${CIAM_BASE}/iam/v1/oauth2/realms/${CIAM_REALM}/access_token`,
       {
         method: 'POST',
-        headers: browserHeaders({
+        headers: {
+          ...authorizeHeaders,
           Authorization: `Basic ${basicAuth}`,
           'Content-Type': 'application/x-www-form-urlencoded',
-          Cookie: sessionCookie,
-        }),
+        },
         body: tokenParams.toString(),
       },
     );
