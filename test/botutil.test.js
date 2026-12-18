@@ -83,14 +83,14 @@ test('findSkuSuggestion menolak kode persis, ambigu, dan yang tidak ada', () => 
   assert.equal(findSkuSuggestion('UNL40K28', null), null);
 });
 
-test('deeplink mySF hanya untuk paket Unlimited, format terbukti', () => {
+test('tombol mySF bot lewat halaman web admin, bukan langsung mysf.id yang 404 dari Telegram', () => {
   assert.equal(isUnlimitedPackage({ name: 'Unlimited 5G - 28 Hari', subcategory: '' }), true);
   assert.equal(isUnlimitedPackage({ name: 'Paket Lain', subcategory: 'Unlimited' }), true);
   assert.equal(isUnlimitedPackage({ name: 'Nonstop 8GB', subcategory: 'Nonstop' }), false);
   assert.equal(isUnlimitedPackage(null), false);
   assert.equal(
     mysfDeeplink({ code: 'UNL40K28D5G_CLM' }),
-    'https://mysf.id/buy:internet:volume:UNL40K28D5G_CLM',
+    'https://arkaelpaket.us.ci/mysf/UNL40K28D5G_CLM',
   );
 });
 

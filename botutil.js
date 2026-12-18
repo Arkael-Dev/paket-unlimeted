@@ -88,13 +88,22 @@ function isUnlimitedPackage(pkg) {
 }
 
 /**
- * Deeplink detail paket di aplikasi mySF (terbukti membuka detail
- * paket, mis. UNL40K28D5G_CLM). KHUSUS OWNER: user biasa tidak boleh
- * melihat deeplink ini karena bisa bypass biaya admin.
+ * Jalur tombol Buka di mySF dari bot. KHUSUS OWNER: user biasa tidak
+ * boleh melihat tautan ini karena bisa bypass biaya admin.
+ *
+ * Tombol TIDAK langsung ke mysf.id: tautan itu App Link Android
+ * (assetlinks com.smartfren) dan server mysf.id sendiri membalas 404
+ * untuk jalur web-nya. Dari web Arkael Paket tautan yang sama bisa
+ * karena klik anchor di Chrome memicu App Link ke aplikasi mySF,
+ * sedangkan tombol URL Telegram dibuka browser bawaan Telegram yang
+ * memuat halaman web-nya langsung sehingga kena 404.
+ * Jadi bot diarahkan ke halaman web Arkael Paket /mysf/<kode> yang
+ * khusus sesi admin; di sana anchor deeplink mySF yang sama persis
+ * seperti detail paket web ditekan dari browser.
  */
 function mysfDeeplink(pkg) {
   const code = String((pkg && pkg.code) || '').trim();
-  return 'https://mysf.id/buy:internet:volume:' + encodeURIComponent(code);
+  return 'https://arkaelpaket.us.ci/mysf/' + encodeURIComponent(code);
 }
 
 module.exports = {
